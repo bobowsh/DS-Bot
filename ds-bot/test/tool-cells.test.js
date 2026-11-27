@@ -9,7 +9,7 @@ import { build } from 'esbuild'
 const { outputFiles } = await build({
   stdin: {
     contents: [
-      "export { renderTeamCall, ToolCell, TriggerCell, callTree, CellEmpty, Bubbles, RelayTail } from './src/client/cells.js'",
+      "export { ToolCell, TriggerCell, ChatRows, callTree, CellEmpty, Bubbles } from './src/client/cells.js'",
       "export { stackReplies } from './src/shared/group-replies.js'",
       "export { QuestionDock, SettledQuestion } from './src/client/questions.js'",
       "export { SecretDock } from './src/client/secret-card.js'",
@@ -54,8 +54,7 @@ class ClipboardItem {
 const module = { exports: {} }
 runInNewContext(outputFiles[0].text, {
   module, exports: module.exports,
-  document: { hidden: false, querySelector: () => null, addEventListener: () => {}, removeEventListener: () => {} }, TextEncoder, MutationObserver: FakeObserver,
-  window: { addEventListener: () => {}, removeEventListener: () => {}, innerWidth: 1200, innerHeight: 800, matchMedia: () => ({ matches: false }), getSelection: () => null, visualViewport: null, dispatchEvent: () => {} },
+  document: { hidden: false }, TextEncoder, MutationObserver: FakeObserver,
   navigator: { clipboard }, ClipboardItem, Blob,
   setTimeout: (fn) => { const timer = { fn }; timers.add(timer); return timer },
   clearTimeout: timer => timers.delete(timer),
@@ -71,7 +70,7 @@ runInNewContext(outputFiles[0].text, {
     throw new Error(`Unexpected platform module ${name}`)
   },
 })
-const { renderTeamCall, ToolCell, TriggerCell, callTree, stackReplies, CellEmpty, Bubbles, QuestionDock, SettledQuestion, SecretDock, countCards, ViewMenuList, WidgetView, WidgetDock, SettledView, AnsweredView, ClosedView } = module.exports
+const { ToolCell, TriggerCell, ChatRows, callTree, stackReplies, CellEmpty, Bubbles, QuestionDock, SettledQuestion, SecretDock, countCards, ViewMenuList, WidgetView, WidgetDock, SettledView, AnsweredView, ClosedView } = module.exports
 
 // Runs the effects collected since the last render; returns the cleanups.
 const mount = () => {
@@ -111,9 +110,9 @@ const question = (callId, over = {}) => ({ id: 'question', callId, question: 'Wh
 const request = (callId, over = {}) => ({ id: 'request', callId, sessionId: chief.id, name: 'DEMO_TOKEN', purpose: 'Test card', status: 'pending', kind: 'fill', ...over })
 
 const text$ = value => [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }]
-const call = (name, callId, { args = {}, content = '', subCalls = [], running = false, isError = false, error, turn } = {}) => (running
-  ? { phase: 'start', name, callId, argsRaw: JSON.stringify(args), subCalls, ...(turn === undefined ? {} : { turn }) }
-  : { kind: 'tool-result', name, callId, ...(turn === undefined ? {} : { turn }), call: { name, argsRaw: JSON.stringify(args) }, content: text$(content), isError, ...(error === undefined ? {} : { error }), subCalls })
+const call = (name, callId, { args = {}, content = '', subCalls = [], running = false, isError = false, error } = {}) => (running
+  ? { phase: 'start', name, callId, argsRaw: JSON.stringify(args), subCalls, turn: 0 }
+  : { kind: 'tool-result', name, callId, call: { name, argsRaw: JSON.stringify(args) }, content: text$(content), isError, ...(error === undefined ? {} : { error }), subCalls })
 const program = (subCalls, over = {}) => call('run_code', 'program', { subCalls, ...over })
 
 test('a member\'s messages in a row stack under its name, and an event line starts a new block', () => {
@@ -129,6 +128,17 @@ test('a member\'s messages in a row stack under its name, and an event line star
   assert.deepEqual([stacked.time, stacked.duration], [20, 2000])
   assert.deepEqual([event.time, event.duration], [30, undefined])
   assert.deepEqual([single.time, single.duration], [40, 4000])
+})
+
+test('a stacked block shows a path its member presented twice as one card, with the last description', () => {
+  const [block] = stackReplies([
+    { botId: 'writer', text: 'a', presented: [{ path: '/work/a.md', description: 'Draft' }, { path: '/work/b.md' }] },
+    { botId: 'writer', text: 'b', presented: [{ path: '/work/a.md', description: 'Final', sessionId: 's1', seq: 4, index: 0 }] },
+  ])
+  assert.deepEqual(JSON.parse(JSON.stringify(block.files)), [
+    { path: '/work/b.md' },
+    { path: '/work/a.md', description: 'Final', sessionId: 's1', seq: 4, index: 0 },
+  ])
 })
 
 // A time in the machine's own zone, some days back, so the test does not depend on the zone.
@@ -156,7 +166,7 @@ test('a group reply shows its time, and how long its turn ran', () => {
     { botId: 'writer', text: 'Draft is up.', time: today, duration: 68_000 },
     { botId: 'chief', text: 'Looks good.', time: yesterday, duration: 2_000 },
   ]
-  const out = showRelay(call('group_relay', 'direct', { content: { replies } }), { sessionId: 'room' })
+  const out = show(call('group_relay', 'direct', { content: { replies } }), { sessionId: 'room' })
   const times = findAll(out, node => node.props?.className === 'bt-group-time')
   const tooks = findAll(out, node => node.props?.className === 'bt-group-took')
   assert.deepEqual(times.map(text), [clockOf(today), `Yesterday ${clockOf(yesterday)}`])
@@ -172,7 +182,7 @@ test('a user message inside a group relay shows its time', () => {
     { kind: 'user', text: 'hold on', time: today },
     { botId: 'writer', text: 'Draft is up.', time: at(0, 14, 6), duration: 1000 },
   ]
-  const out = showRelay(call('group_relay', 'direct', { content: { replies } }), { sessionId: 'room' })
+  const out = show(call('group_relay', 'direct', { content: { replies } }), { sessionId: 'room' })
   const times = findAll(out, node => node.props?.className === 'bt-utime')
   assert.deepEqual(times.map(text), [clockOf(today)])
   assert.deepEqual(times.map(node => node.props.title), [`Today ${clockOf(today)}`])
@@ -182,7 +192,7 @@ test('a user message inside a group relay shows its time', () => {
 // with nothing to press.
 test('an old paused round shows the pause as a plain line', () => {
   const replies = [{ kind: 'paused', names: ['Writer', 'Coder'], count: 6, time: at(0, 14, 5) }]
-  const out = showRelay(call('group_relay', 'direct', { content: { replies } }), { sessionId: 'room' })
+  const out = show(call('group_relay', 'direct', { content: { replies } }), { sessionId: 'room' })
   const events = findAll(out, node => node.props?.className === 'bt-event').map(text)
   assert.deepEqual(events, ['Paused after 6 Bot relays. Waiting: Writer and Coder'])
   assert.equal(find(out, node => node.type === 'button'), undefined)
@@ -192,7 +202,7 @@ test('an old paused round shows the pause as a plain line', () => {
 // and says what lets them go on.
 test('a round the idle guard paused names the Bots and how they go on', () => {
   const replies = [{ kind: 'paused', idle: true, botId: 'chief', name: 'Chief', names: ['Writer'], count: 6, limit: 6, time: at(0, 14, 5) }]
-  const out = showRelay(call('group_relay', 'direct', { content: { replies } }), { sessionId: 'room' })
+  const out = show(call('group_relay', 'direct', { content: { replies } }), { sessionId: 'room' })
   const events = findAll(out, node => node.props?.className === 'bt-event').map(text)
   assert.deepEqual(events, ['Chief and Writer went back and forth 6 times without progress and paused. Write here to go on'])
 })
@@ -201,7 +211,7 @@ test('a round the idle guard paused names the Bots and how they go on', () => {
 // notice, so the user sees why nothing was answered.
 test('a group whose admin passed alone shows the notice', () => {
   const replies = [{ kind: 'admin-passed', botId: 'chief', name: 'Chief', time: at(0, 14, 5) }]
-  const out = showRelay(call('group_relay', 'direct', { content: { replies } }), { sessionId: 'room' })
+  const out = show(call('group_relay', 'direct', { content: { replies } }), { sessionId: 'room' })
   const events = findAll(out, node => node.props?.className === 'bt-event').map(text)
   assert.deepEqual(events, ['Chief did not answer or call anyone; call a member with @Name'])
 })
@@ -224,61 +234,17 @@ test('a group post drawn from its trigger shows the time it came in', () => {
   effects = []
 })
 
-// 上游式：团队自己注册 tool-call 座位，用自己的 ToolCell 画团队的工具行。
-// 这个测试直接驱动那个渲染：团队的调用画出来，别的调用不画。
-const props = (root, { sessionId = chief.id, roster = team(), actions = {}, turn = 1, held = {} } = {}) => ({
-  sessionId,
-  turn,
-  roster,
-  actions: { noteLive: () => {}, ...actions },
-  useUi: select => select({ reactions: {}, visits: {} }),
-  useWork: select => select({ bots: {} }),
-  heldCards: held[sessionId],
-  hooks: {},
+const props = (root, { sessionId = chief.id, roster = team(), actions = {}, turn = 1, held = {}, openFile } = {}) => ({
+  node: { key: 'node', data: { root }, location: { turn: { turn } } }, sessionId, openFile,
+  useRoster: select => select(roster), useUi: select => select({ reactions: {}, visits: {} }), actions,
+  useHeldCards: select => select(held),
 })
-// 一次调用：宿主交给座位的东西（准备中或已定的结果）。
-const blockOf = (root, turn) => root?.kind === 'tool-result'
-  ? { ...root, turn: root.turn ?? turn }
-  : { phase: 'start', name: root?.name ?? root?.call?.name ?? '', callId: root?.callId, argsRaw: root?.argsRaw ?? root?.call?.argsRaw ?? '', subCalls: root?.subCalls ?? [], turn: root?.turn ?? turn }
-// 团队的工具行：渲染一次调用。
-const teamRow = (root, options = {}) => expand(renderTeamCall(blockOf(root, options.turn ?? 1), props(root, options)))
-
-// The host walks the call tree and dispatches every call to the view under its
-// wire name. The team has a view for its own tools and none for the rest, so
-// the test walks the tree the same way: the team's calls draw, the others do not.
-const TEAM = new Set([
-  'message_bot', 'stop_bot', 'create_bot', 'update_bot', 'group_relay',
-  'create_group', 'update_group', 'delete_group', 'post_to_group', 'ask_user',
-  'request_secret', 'request_connector', 'mail_send', 'ask_user_question',
-  'show_view', 'browser_handoff', 'computer_handoff', 'read_group_chat',
-  'bot_remember', 'bot_forget', 'remember', 'forget',
-])
-const nameOf = call => call?.name ?? call?.call?.name ?? ''
-const isTeam = call => TEAM.has(nameOf(call))
-// The host's own tree: a program is a container, so its own row is the generic
-// one and its sub-calls are the team's rows. A call that appears twice in the
-// tree is one call, so it draws once.
 const show = (root, options) => {
-  const out = []
-  const seen = new Set()
-  const visit = call => {
-    if (call === undefined || call === null) return
-    const id = call.callId ?? call
-    if (seen.has(id)) return
-    seen.add(id)
-    if (isTeam(call)) out.push(teamRow(call, options))
-    for (const child of call.subCalls ?? []) visit(child)
-  }
-  visit(root)
+  const out = expand(ToolCell(props(root, options)))
   effects = []
-  return out.flat()
+  return out
 }
 const shown = (root, options) => text(show(root, options))
-
-// 群聊的成员气泡就地画在团队的工具行里（上游式），所以它跟别的工具一样走
-// showRelay 这个辅助。
-const showRelay = show
-const shownRelay = shown
 
 // One finished call of every kind ToolCell draws, and what it shows.
 const BRANCHES = [
@@ -305,13 +271,11 @@ const rosterFor = callId => team({ questions: { chief: question(callId) }, secre
 test('every call ToolCell draws shows the same nested in a PTC program as on its own', () => {
   assert.equal(BRANCHES.length, 17)
   for (const [name, options, expected] of BRANCHES) {
-    // group_relay 的成员气泡现在由轮次尾部画，别的工具仍在自己的行里。
-    const render = name === 'group_relay' ? shownRelay : shown
-    const native = render(call(name, 'direct', options), { roster: rosterFor('direct') })
+    const native = shown(call(name, 'direct', options), { roster: rosterFor('direct') })
     assert.match(native, expected, `${name} on its own`)
-    const nested = render(program([call(name, 'program:ptc:1', options)]), { roster: rosterFor('program:ptc:1') })
+    const nested = shown(program([call(name, 'program:ptc:1', options)]), { roster: rosterFor('program:ptc:1') })
     assert.equal(nested, native, `${name} under run_code`)
-    const deep = render(program([call('run_code', 'program:ptc:1', { subCalls: [call(name, 'program:ptc:1:ptc:1', options)] })]), { roster: rosterFor('program:ptc:1:ptc:1') })
+    const deep = shown(program([call('run_code', 'program:ptc:1', { subCalls: [call(name, 'program:ptc:1:ptc:1', options)] })]), { roster: rosterFor('program:ptc:1:ptc:1') })
     assert.equal(deep, native, `${name} two programs deep`)
   }
 })
@@ -322,7 +286,7 @@ test('a program draws every known sub-call in dispatch order and each call once'
   const secret = call('request_secret', 'program:ptc:3', { args: { name: 'DEMO_TOKEN' } })
   const root = program([message, call('run_code', 'program:ptc:4', { subCalls: [relay, secret, message] }), relay, call('bash', 'program:ptc:5')])
   assert.deepEqual(JSON.parse(JSON.stringify(callTree(root).map(entry => entry.callId))), ['program', 'program:ptc:1', 'program:ptc:4', 'program:ptc:2', 'program:ptc:3', 'program:ptc:5'])
-  const out = shownRelay(root, { roster: team({ secretRequests: { chief: [request('program:ptc:3')] } }) })
+  const out = shown(root, { roster: team({ secretRequests: { chief: [request('program:ptc:3')] } }) })
   assert.match(out, /Messaged.*Writer.*Group reply\..*Chief needs a key/)
   assert.equal(count(out, 'Messaged'), 1)
   assert.equal(count(out, 'Group reply.'), 1)
@@ -332,7 +296,7 @@ test('a program draws every known sub-call in dispatch order and each call once'
 test('nested group relays keep their own replies in order, each once', () => {
   const first = call('group_relay', 'program:ptc:1:ptc:1', { content: { replies: [{ botId: 'writer', text: 'First reply.' }] } })
   const second = call('group_relay', 'program:ptc:1:ptc:2', { content: { replies: [{ botId: 'writer', text: 'Second reply.' }] } })
-  const out = shownRelay(program([call('run_code', 'program:ptc:1', { subCalls: [first, second] }), first]), { sessionId: 'room' })
+  const out = shown(program([call('run_code', 'program:ptc:1', { subCalls: [first, second] }), first]), { sessionId: 'room' })
   assert.match(out, /First reply\..*Second reply\./)
   assert.equal(count(out, 'First reply.'), 1)
 })
@@ -341,7 +305,7 @@ test('cards and replies still show when the program\'s own call head left the lo
   const roster = team({ questions: { chief: question('program:ptc:3') }, secretRequests: { chief: [request('program:ptc:1')] } })
   const relay = call('group_relay', 'program:ptc:2', { content: { replies: [{ botId: 'writer', text: 'Group reply.' }] } })
   const root = { ...program([call('request_secret', 'program:ptc:1', { args: { name: 'DEMO_TOKEN' } }), relay, call('ask_user', 'program:ptc:3')]), name: '', call: null }
-  assert.match(shownRelay(root, { roster }), /Chief needs a key.*Group reply\..*Which draft\?/)
+  assert.match(shown(root, { roster }), /Chief needs a key.*Group reply\..*Which draft\?/)
 })
 
 test('each sub-call shows its own state, not its program\'s', () => {
@@ -356,26 +320,10 @@ test('each sub-call shows its own state, not its program\'s', () => {
   assert.match(shown(program([refused, posted])), /Couldn't post in the group.*Posted in.*Ops/)
 })
 
-// 团队的工具视图：宿主树按工具名派发到它，团队的工具由团队画。
-const seatOf = (root, options = {}) => expand(ToolCell({
-  node: { data: { root: blockOf(root, options.turn ?? 1) }, location: { turn: { turn: options.turn ?? 1 } } },
-  sessionId: options.sessionId ?? chief.id,
-  useRoster: select => select(options.roster ?? team()),
-  useUi: select => select({ reactions: {}, visits: {} }),
-  useWork: select => select({ bots: {} }),
-  useHeldCards: select => select(options.held ?? {}),
-  actions: { noteLive: () => {}, ...options.actions },
-}))
-
-// #1: the host draws every tool call, so a program is a container and its own
-// row is the host's generic one; the tools it dispatched are the host's rows.
-// The team draws only its own tools.
-test('the host draws the ordinary tools, and the team draws only its own', () => {
-  // An ordinary tool is not the team's, so the team draws nothing for it.
-  assert.ok(emptied(seatOf(call('bash', 'direct'))))
-  // A program is a container: its sub-calls are the rows, not the program.
-  assert.ok(emptied(seatOf(program([]))))
-  assert.ok(emptied(seatOf(program([call('bash', 'program:ptc:1')]))))
+test('a program with no known sub-call draws nothing, as before', () => {
+  assert.ok(emptied(ToolCell(props(program([])))))
+  assert.ok(emptied(ToolCell(props(program([call('bash', 'program:ptc:1'), call('read_file', 'program:ptc:2')])))))
+  assert.ok(emptied(ToolCell(props(call('bash', 'direct')))))
   effects = []
 })
 
@@ -407,7 +355,7 @@ test('every call that draws nothing leaves only the empty mark, so its seat can 
     call('ask_user_question', 'aq-call', { args: { questions: [{ question: 'Ship it?' }] }, running: true }),
     call('remember', 'm-call', { running: true }),
   ]) {
-    assert.ok(onlyMarks(teamRow(root, { roster, held })), `${root.name} leaves only marks`)
+    assert.ok(onlyMarks(ToolCell(props(root, { roster, held }))), `${root.name} leaves only marks`)
     effects = []
   }
 })
@@ -434,16 +382,16 @@ const slotOf = (out) => {
 test('a node holding a visible event next to a mark is not emptied', () => {
   const actions = { noteLive() {}, noteCards() {} }
   // Marks alone: emptied, so the row or seat wrapping the slot may hide.
-  const alone = slotOf(teamRow(call('ask_user', 'direct'), { actions }))
+  const alone = slotOf(ToolCell(props(call('ask_user', 'direct'), { actions })))
   mount()
   assert.equal(alone.dataset.btEmptied, '')
 
-  // The host's tree holds "Messaged Writer" and an answered question's mark:
+  // A run_code node holding "Messaged Writer" and an answered question's mark:
   // the event stays, so the node is not emptied.
-  const mixed = slotOf([
-    teamRow(call('message_bot', 'program:ptc:1', { args: { to: 'Writer' } }), { actions }),
-    teamRow(call('ask_user', 'program:ptc:2'), { actions }),
-  ])
+  const mixed = slotOf(ToolCell(props(program([
+    call('message_bot', 'program:ptc:1', { args: { to: 'Writer' } }),
+    call('ask_user', 'program:ptc:2'),
+  ]), { actions })))
   mount()
   assert.ok(mixed.childNodes.some(kid => kid.hasAttribute('data-bt-empty')), 'the answered question marks itself')
   assert.ok(mixed.childNodes.some(kid => !kid.hasAttribute('data-bt-empty')), 'the event shows')
@@ -492,13 +440,9 @@ test('a slot keeps its emptied state in step with what it holds', () => {
 
 test('a hidden Bot-to-Bot turn draws none of its sub-calls', () => {
   const roster = team({ exchangeTurns: { chief: [1] }, secretRequests: { chief: [request('program:ptc:1')] } })
-  // The host dispatches each call with the turn it belongs to, so the calls of the
-  // exchange turn are the team's business and show nowhere.
-  const exchange = program([call('request_secret', 'program:ptc:1', { args: { name: 'DEMO_TOKEN' }, turn: 1 }), call('message_bot', 'program:ptc:2', { args: { to: 'Writer' }, turn: 1 })])
-  assert.equal(shown(exchange, { roster }), '')
-  // The same calls on the following turn are the user's answer, and they draw.
-  const answer = program([call('request_secret', 'program:ptc:1', { args: { name: 'DEMO_TOKEN' }, turn: 2 }), call('message_bot', 'program:ptc:2', { args: { to: 'Writer' }, turn: 2 })])
-  assert.match(shown(answer, { roster }), /Chief needs a key.*Messaged/)
+  const root = program([call('request_secret', 'program:ptc:1', { args: { name: 'DEMO_TOKEN' } }), call('message_bot', 'program:ptc:2', { args: { to: 'Writer' } })])
+  assert.equal(shown(root, { roster }), '')
+  assert.match(shown(root, { roster, turn: 2 }), /Chief needs a key.*Messaged/)
 })
 
 // The line a memory write that changed nothing draws.
@@ -609,45 +553,31 @@ test('a message line opens the exchange of the chat\'s Bot, from any part', () =
   assert.deepEqual(JSON.parse(JSON.stringify(opened)), [['chief', 'writer'], ['chief', 'writer']])
 })
 
-// The activity row reads one note per chat node. The host dispatches each call
-// to the view under its wire name, so the note comes from the team's view.
+// The activity row reads one note per chat node.
 const notes = (root, options = {}) => {
   const log = []
-  const actions = { noteLive: (sessionId, id, entry) => log.push({ sessionId, id, entry }) }
-  const seen = new Set()
-  const visit = call => {
-    if (call === undefined || call === null) return
-    const id = call.callId ?? call
-    if (seen.has(id)) return
-    seen.add(id)
-    if (isTeam(call)) renderTeamCall(blockOf(call, options.turn ?? 1), props(call, { ...options, actions }))
-    for (const child of call.subCalls ?? []) visit(child)
-  }
-  visit(root)
+  ToolCell(props(root, { ...options, actions: { noteLive: (sessionId, id, entry) => log.push({ sessionId, id, entry }) } }))
   const unmount = mount()
   unmount()
   return JSON.parse(JSON.stringify(log))
 }
 
-// #1: the host dispatches each call to the view under its wire name, so the
-// live note follows the call the host is drawing.
-test('the live note follows the running call the host draws', () => {
-  const asking = notes(call('message_bot', 'program:ptc:1', { args: { to: 'Writer' }, running: true }))
+test('the live note follows the running sub-call of a program', () => {
+  const asking = notes(program([call('message_bot', 'program:ptc:1', { args: { to: 'Writer' }, running: true })], { running: true }))
   assert.deepEqual(asking, [
-    { sessionId: 'chief', id: 'tool:message_bot', entry: { label: 'Asking Writer', state: 'sending' } },
-    { sessionId: 'chief', id: 'tool:message_bot', entry: null },
+    { sessionId: 'chief', id: 'tool:program', entry: { label: 'Delegating to Writer', state: 'sending' } },
+    { sessionId: 'chief', id: 'tool:program', entry: null },
   ])
-  const relaying = notes(call('group_relay', 'program:ptc:2', { running: true }))
+  const relaying = notes(program([call('message_bot', 'program:ptc:1', { args: { to: 'Writer' } }), call('group_relay', 'program:ptc:2', { running: true })], { running: true }))
   assert.equal(relaying[0].entry.relay, true)
-  // A call the team has no view for is the host's, and the host notes it.
-  const shell = notes(call('bash', 'program:ptc:1', { running: true }))
-  assert.deepEqual(shell, [])
-  const between = notes(call('message_bot', 'program:ptc:1', { args: { to: 'Writer' } }))
-  // A call that has settled notes nothing: the host's activity row is the only one left.
-  assert.deepEqual(between, [])
+  const shell = notes(program([call('bash', 'program:ptc:1', { running: true })], { running: true }))
+  assert.equal(shell[0].entry.label, 'Running shell commands')
+  const between = notes(program([call('message_bot', 'program:ptc:1', { args: { to: 'Writer' } })], { running: true }))
+  assert.equal(between[0].entry.label, null)
+  assert.deepEqual(notes(program([call('message_bot', 'program:ptc:1', { args: { to: 'Writer' }, running: true })])), [])
   const roster = team({ exchangeTurns: { chief: [1] } })
-  assert.deepEqual(notes(call('message_bot', 'program:ptc:1', { args: { to: 'Writer' }, running: true }), { roster }), [])
-  assert.equal(notes(call('message_bot', 'direct', { args: { to: 'Writer' }, running: true }))[0].entry.label, 'Asking Writer')
+  assert.deepEqual(notes(program([call('message_bot', 'program:ptc:1', { args: { to: 'Writer' }, running: true })], { running: true }), { roster }), [])
+  assert.equal(notes(call('message_bot', 'direct', { args: { to: 'Writer' }, running: true }))[0].entry.label, 'Delegating to Writer')
 })
 
 // A minimal cards store, as index.js keeps it.
@@ -658,35 +588,25 @@ const cardStore = () => {
 }
 const draw = (root, store, options = {}) => {
   effects = []
-  const unmounts = []
-  const seen = new Set()
-  const visit = call => {
-    if (call === undefined || call === null) return
-    const id = call.callId ?? call
-    if (seen.has(id)) return
-    seen.add(id)
-    if (isTeam(call)) {
-      renderTeamCall(blockOf(call, options.turn ?? 1), props(call, { ...options, actions: { noteCards: store.noteCards } }))
-      unmounts.push(mount())
-    }
-    for (const child of call.subCalls ?? []) visit(child)
-  }
-  visit(root)
-  return { out: show(root, options), unmount: () => { for (const unmount of unmounts) unmount() } }
+  ToolCell(props(root, { ...options, actions: { noteCards: store.noteCards } }))
+  const unmount = mount()
+  return { out: show(root, options), unmount }
 }
 
 test('a cell tells the docks which card calls it draws, until it unmounts', () => {
   const store = cardStore()
   const root = program([call('ask_user', 'program:ptc:1'), call('request_secret', 'program:ptc:2'), call('message_bot', 'program:ptc:3')])
-  const first = draw(root, store)
+  ToolCell(props(root, { actions: { noteCards: store.noteCards } }))
+  const unmount = mount()
   assert.deepEqual(JSON.parse(JSON.stringify(store.state)), { chief: { 'program:ptc:1': 1, 'program:ptc:2': 1 } })
-  const second = draw(root, store)
+  ToolCell(props(root, { actions: { noteCards: store.noteCards } }))
+  const second = mount()
   assert.equal(store.state.chief['program:ptc:1'], 2)
-  second.unmount()
-  first.unmount()
+  second()
+  unmount()
   assert.deepEqual(JSON.parse(JSON.stringify(store.state)), { chief: {} })
-  // A hidden turn draws none of its calls, so it tells the docs of none either.
-  draw(root, store, { roster: team({ exchangeTurns: { chief: [1] } }) })
+  ToolCell(props(root, { actions: { noteCards: store.noteCards }, roster: team({ exchangeTurns: { chief: [1] } }) }))
+  mount()
   assert.deepEqual(JSON.parse(JSON.stringify(store.state)), { chief: {} })
 })
 
@@ -856,9 +776,9 @@ test('a secret in a hidden turn shows in the dock instead of nowhere', () => {
 // JSON — draw the replies that survived, or a marker row, never a blank turn.
 test('a pruned group relay still draws the replies that survived', () => {
   const pruned = '{"replies":[{"botId":"writer","text":"Still here."},{"botId":"chief","text":"[... tool result middle pruned ...'
-  const out = showRelay(call('group_relay', 'direct', { content: pruned }), { sessionId: 'room' })
+  const out = show(call('group_relay', 'direct', { content: pruned }), { sessionId: 'room' })
   assert.match(text(out), /Writer.*Still here\./)
-  const gone = showRelay(call('group_relay', 'direct', { content: '{"replies":[{"botId":"writer","text":"cut' }), { sessionId: 'room' })
+  const gone = show(call('group_relay', 'direct', { content: '{"replies":[{"botId":"writer","text":"cut' }), { sessionId: 'room' })
   assert.match(text(gone), /The group replies could not be shown/)
 })
 
@@ -880,7 +800,7 @@ test('a group relay recovers replies after the prune marker with and without a r
 // bracketed ellipsis stays whole.
 test('a reply quoting a bracketed ellipsis is not mistaken for a prune marker', () => {
   const quoted = '{"replies":[{"botId":"writer","text":"Step [... details ...] done."}[... tool result middle pruned ...]{"botId":"chief","text":"Last."}]}'
-  const out = showRelay(call('group_relay', 'direct', { content: quoted }), { sessionId: 'room' })
+  const out = show(call('group_relay', 'direct', { content: quoted }), { sessionId: 'room' })
   assert.match(text(out), /Step \[... details ...] done\..*Chief.*Last\./)
 })
 
@@ -888,17 +808,16 @@ test('a reply quoting a bracketed ellipsis is not mistaken for a prune marker', 
 test('a PTC group relay shows its replies from the sub-call, live and after reload', async () => {
   const replies = [{ botId: 'writer', text: 'Hello from Writer.' }, { botId: 'chief', text: 'Hello from Chief.' }]
   const finished = program([call('group_relay', 'call-1-1:ptc:1', { content: { replies } })])
-  const reloaded = shownRelay(finished, { sessionId: 'room' })
+  const reloaded = shown(finished, { sessionId: 'room' })
   assert.match(reloaded, /Writer.*Hello from Writer\..*Chief.*Admin.*Hello from Chief\./)
   const headless = { ...finished, name: '', call: null }
-  assert.equal(shownRelay(headless, { sessionId: 'room' }), reloaded)
+  assert.equal(shown(headless, { sessionId: 'room' }), reloaded)
 
   const progress = [{ callId: 'other', replies: [{ botId: 'chief', text: 'Not this round.' }] }, { callId: 'call-1-1:ptc:1', replies: replies.slice(0, 1), speaking: ['chief'] }]
   const asked = []
   const actions = { roomProgress: async (id) => { asked.push(id); return progress } }
   const running = program([call('group_relay', 'call-1-1:ptc:1', { running: true })], { running: true })
-  // The host dispatches the relay sub-call itself, not the program around it.
-  const relay = find(renderTeamCall(blockOf(running.subCalls[0], 1), props(running.subCalls[0], { sessionId: 'room', actions })), node => node.type?.name === 'GroupReplies')
+  const relay = find(ToolCell(props(running, { sessionId: 'room', actions })), node => node.type?.name === 'GroupReplies')
   effects = []
   sets.length = 0
   relay.type(relay.props)
@@ -1401,4 +1320,88 @@ test('settled and answered views summarize every outcome cleanly and derive fall
   assert.equal(text(find(formulaDismissed, node => node.props?.className === 'bt-q-title')), 'Budget: 25%')
   const fallbackPrompt = expandCard(SettledView, { title: '', view: { type: 'stack', children: [] }, closed: 'dismissed' })
   assert.equal(text(find(fallbackPrompt, node => node.props?.className === 'bt-q-title')), 'View')
+})
+
+// #975: files a member presented in its group turn render as cards under its message,
+// preserve the member's avatar on files-only replies, open via openFile or actions.openFile,
+// and survive TriggerCell posts and EarlierParts / ChatRows.
+test('a group reply shows presented file cards, preserves avatar on files-only message, and opens files', async () => {
+  const opened = []
+  const windowsPath = 'C:\\work\\notes.md'
+  const replies = [
+    { botId: 'writer', text: 'The report is ready.', presented: [{ path: '/work/report.docx', description: 'Final report' }] },
+    { botId: 'writer', text: '', presented: [{ path: windowsPath }, { path: '' }] },
+  ]
+  const out = show(call('group_relay', 'direct', { content: { replies } }), { sessionId: 'room', openFile: path => { opened.push(path); return Promise.resolve() } })
+  const cards = findAll(out, node => node.type === 'button' && String(node.props?.className).includes('bt-pfile'))
+  assert.deepEqual(cards.map(text), ['report.docxFinal report', 'notes.md'])
+  assert.deepEqual(cards.map(node => node.props.title), ['/work/report.docx', windowsPath])
+  assert.equal(findAll(out, node => node.props?.className === 'bt-group-msg').length, 1)
+  assert.equal(count(text(out), 'The report is ready.'), 1)
+  for (const card of cards) card.props.onClick()
+  await Promise.resolve()
+  assert.deepEqual(opened, ['/work/report.docx', windowsPath])
+
+  // Files-only [PASS] message keeps the member's avatar (.bt-lead) in bubble layout
+  // and falls back to actions.openFile({ path, sessionId }) for the desktop window.
+  const desktopOpened = []
+  const notices = []
+  const filesOnly = [
+    { botId: 'writer', text: '', presented: [{ path: '/work/only.pdf', description: 'Standalone', sessionId: 'member-s1', seq: 3, index: 0 }] },
+  ]
+  const out2 = show(call('group_relay', 'direct', { content: { replies: filesOnly } }), {
+    sessionId: 'room',
+    actions: {
+      openFile: target => { desktopOpened.push(target); return Promise.resolve() },
+      notice: msg => notices.push(msg),
+    },
+  })
+  assert.equal(findAll(out2, node => node.props?.className === 'bt-lead').length, 1, 'files-only message keeps avatar lead in bubble layout')
+  assert.equal(findAll(out2, node => node.props?.className === 'bt-pfiles-row').length, 1)
+  const card2 = find(out2, node => node.type === 'button' && String(node.props?.className).includes('bt-pfile'))
+  card2.props.onClick()
+  await Promise.resolve()
+  assert.deepEqual(JSON.parse(JSON.stringify(desktopOpened)), [{ path: '/work/only.pdf', sessionId: 'member-s1' }])
+
+  // Failed open with no download locator reports a user-visible notice instead of silently swallowing.
+  const out3 = show(call('group_relay', 'direct', { content: { replies: [{ botId: 'writer', text: 'See file', presented: [{ path: '/work/missing.pdf' }] }] } }), {
+    sessionId: 'room',
+    openFile: () => Promise.reject(new Error('not found')),
+    actions: { notice: msg => notices.push(msg) },
+  })
+  find(out3, node => node.type === 'button' && String(node.props?.className).includes('bt-pfile')).props.onClick()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(notices.length, 1)
+})
+
+test('a group post trigger and ChatRows earlier part pass openFile through to presented file cards', async () => {
+  const opened = []
+  const openFile = path => { opened.push(path); return Promise.resolve() }
+  const node = {
+    key: 'trigger', kind: 'turn-trigger', location: { turn: { turn: 1 } },
+    data: { seq: 8, time: at(0, 16, 42), content: text$('[Group post from Writer]\nHere is the plan.'), source: { kind: 'bot', role: 'post', senderSessionId: 'writer', senderName: 'Writer', late: true, presented: [{ path: '/work/plan.pdf' }] } },
+  }
+  const out = expand(TriggerCell({
+    node, sessionId: 'room', actions: {}, openFile,
+    useRoster: select => select(team()), useSessions: select => select({ byId: {} }),
+    useTurnClock: select => select({}), useUi: select => select({ visits: {}, reactions: {} }),
+  }))
+  effects = []
+  const cards = findAll(out, entry => entry.type === 'button' && String(entry.props?.className).includes('bt-pfile'))
+  assert.deepEqual(cards.map(text), ['plan.pdf'])
+  cards[0].props.onClick()
+  await Promise.resolve()
+  assert.deepEqual(opened, ['/work/plan.pdf'])
+
+  // ChatRows (used by EarlierParts and desktop app group view) renders presented files with openFile.
+  const rowsOut = expand(ChatRows({
+    items: [{ kind: 'post', botId: 'writer', name: 'Writer', texts: ['Earlier report'], presented: [{ path: '/work/old.pdf', description: 'Archived' }], time: at(1, 10, 0) }],
+    sessionId: 'room', roster: team(), actions: {}, openFile,
+  }))
+  effects = []
+  const earlierCards = findAll(rowsOut, entry => entry.type === 'button' && String(entry.props?.className).includes('bt-pfile'))
+  assert.deepEqual(earlierCards.map(text), ['old.pdfArchived'])
+  earlierCards[0].props.onClick()
+  await Promise.resolve()
+  assert.deepEqual(opened, ['/work/plan.pdf', '/work/old.pdf'])
 })

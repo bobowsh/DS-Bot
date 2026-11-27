@@ -27,19 +27,19 @@ test('the classic page mounts no shell group', async () => {
   assert.equal(groupsFor({ mode: 'bot' }).shell, true)
 })
 
-test('the rules both surfaces need live in BASE_CSS', () => {
-  // The theme the rules read, and the base look of our own marks.
-  assert.match(base, /body\{--bt-im-telegram:/)
-  assert.match(base, /body\[data-ds-dark-theme\]\{--bt-im-telegram:/)
-  assert.match(base, /\.bt-round\{width:36px/)
-  assert.match(base, /\.bt-you\{width:36px/)
+test('the rules both surfaces need live in the two tables', () => {
+  // The theme the rules read. Upstream v0.4.0 keeps the variables in the shell
+  // table (the host's own theme covers the classic page), and the base look of our
+  // own marks stays in the base table, which the classic Agent page also loads.
+  assert.match(shell, /body\{--bt-im-telegram:/)
+  assert.match(shell, /body\[data-ds-dark-theme\]\{--bt-im-telegram:/)
+  assert.match(base, /\.bt-round\{[^}]*width:36px/)
+  assert.match(base, /\.bt-you\{[^}]*width:36px/)
   assert.match(base, /\.bt-account\{flex:none/)
   assert.match(base, /\.bt-brand-whale\{display:inline-flex/)
   assert.match(base, /\.bt-brand-name\{font-weight:600/)
-  // And they are gone from the shell group's table, so they load only once.
-  assert.doesNotMatch(shell, /\.bt-round\{width:36px/)
-  assert.doesNotMatch(shell, /\.bt-you\{width:36px/)
-  assert.doesNotMatch(shell, /body\{--bt-im-telegram:/)
+  // The base table holds no variables of its own, so nothing is defined twice.
+  assert.doesNotMatch(base, /body\{--bt-im-telegram:/)
 })
 
 test('the base table is installed outside the shell group', () => {

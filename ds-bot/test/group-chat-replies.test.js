@@ -11,7 +11,7 @@ import { build } from 'esbuild'
 const { outputFiles } = await build({
   stdin: {
     contents: [
-      "export { ToolCell, TeamToolView, RelayTail, TurnProcessCell } from './src/client/cells.js'",
+      "export { ToolCell, RelayTail, TurnProcessCell } from './src/client/cells.js'",
     ].join('\n'),
     resolveDir: fileURLToPath(new URL('..', import.meta.url)),
   },
@@ -69,7 +69,7 @@ runInNewContext(outputFiles[0].text, {
     throw new Error(`Unexpected platform module ${name}`)
   },
 })
-const { ToolCell, TeamToolView, RelayTail, TurnProcessCell } = module.exports
+const { ToolCell, RelayTail, TurnProcessCell } = module.exports
 
 const expand = (node) => {
   if (node === null || node === undefined || typeof node === 'boolean') return null
@@ -147,16 +147,6 @@ const plainCall = (callId = 'bash') => ({
 test('the group reply draws in the tool-call seat, with the member name and the text', () => {
   const replies = [{ botId: 'writer', text: 'Draft is up.' }]
   const cell = expand(ToolCell(cellProps(relayCall('c1', replies))))
-  mount()
-  assert.equal(findAll(cell, node => node.props?.className === 'bt-group-msg').length, 1)
-  assert.match(text(cell), /Writer.*Draft is up\./)
-})
-
-// 团队的工具走宿主已声明的 tool.call.toolview 子槽：宿主树画每个调用，
-// 按工具名派发；团队的工具由团队的视图画，其余工具落到宿主自己的视图。
-test('a team tool draws through the host tool view, with the member name and the text', () => {
-  const replies = [{ botId: 'writer', text: 'Draft is up.' }]
-  const cell = expand(TeamToolView(toolProps(relayCall('c1', replies))))
   mount()
   assert.equal(findAll(cell, node => node.props?.className === 'bt-group-msg').length, 1)
   assert.match(text(cell), /Writer.*Draft is up\./)

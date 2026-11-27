@@ -159,6 +159,16 @@ export function install(rt) {
   }
   if (typeof ctx.inject === 'function') ctx.inject(['fs'], attachFilesystem)
 
+  // The loader lists the plugins in the profile; the import reads it to say whether its
+  // own row came up. The loader is a service like any other, so it is taken with an
+  // injection too: reading it off the context without one is refused by the host.
+  let loaderContext
+  const attachLoader = (sub) => {
+    loaderContext = sub
+    sub.effect(() => () => { if (loaderContext === sub) loaderContext = undefined }, 'ds-bot: plugin loader')
+  }
+  if (typeof ctx.inject === 'function') ctx.inject(['loader'], attachLoader)
+
   /**
    * Run the import, when the app asked for it, and report the outcome to the app. The app
    * removes the DSH_HOME variable after this message, so a failure keeps the variable and the
@@ -169,7 +179,7 @@ export function install(rt) {
     if (service === undefined) {
       // The plugin is in the profile's bundle list but its row did not come up: say so, because
       // the import silently does nothing otherwise.
-      const rows = [...(ctx.loader?.entries?.() ?? [])].filter(row => row.options?.id === 'import-claude')
+      const rows = [...(loaderContext?.loader?.entries?.() ?? [])].filter(row => row.options?.id === 'import-claude')
       console.log(`[ds-bot] the import plugin's row: ${rows.length === 0 ? 'not in the loader' : rows.map(row => `${row.options.name} (fiber ${row.fiber === undefined ? 'none' : 'on'})`).join(', ')}`)
     }
     if (!home) return undefined

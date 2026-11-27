@@ -8,6 +8,7 @@ import { inspect } from 'node:util'
 import { dirname, join } from 'node:path'
 import { loadLayeredEnv, reportSkippedBundles } from '@deepseek-ai/dsh-app-boot'
 import { runProfile } from '@deepseek-ai/dsh/profile-boot'
+import { installSocketTosGuard } from 'ds-bot/socket-tos-guard'
 import { writeAppPatch } from './app-patch.mjs'
 import { unreadableSessions } from './session-check.mjs'
 import { CHECK_PROFILE, INSTALL_ANCHOR, loadAppProfile, loadCheckProfile, PROFILE, writeFactoryRegistryPatch } from './profile.mjs'
@@ -15,6 +16,8 @@ import { reconcileGoal } from './goal-patch.mjs'
 import { reconcileOfficeRuntime } from './office-patch.mjs'
 import { reconcileSearchSelector } from './search-patch.mjs'
 import { factoryOffNames, reconcileOwnUi, alignWorkDetailsPatch } from './own-ui-patch.mjs'
+
+installSocketTosGuard()
 
 const MAX_FATAL_DIAGNOSTIC_CHARS = 64 * 1024
 
@@ -37,6 +40,15 @@ async function main() {
   if (check === undefined) alignWorkDetailsPatch(join(dirname(profile.dir), PROFILE, 'cordis.patch.yml'))
   // ds-bot reads the payload's Node for the Office commands it runs itself.
   if (office.node !== undefined) process.env.DS_BOT_OFFICE_NODE = office.node
+  // ds-bot's plugin runtime reuses the bundled pnpm for npm-packaged MCP presets
+  // when neither npx nor pnpm is installed on the user's PATH.
+  if (pnpm !== undefined) {
+    process.env.DS_BOT_PACKAGE_MANAGER = JSON.stringify({
+      command: process.execPath,
+      args: ['--expose-internals', pnpm],
+      env: { ELECTRON_RUN_AS_NODE: '1' },
+    })
+  }
   const application = runProfile({
     environment: loadLayeredEnv('dsh'),
     profile: check === undefined ? PROFILE : CHECK_PROFILE,
