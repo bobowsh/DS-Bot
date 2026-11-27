@@ -1647,6 +1647,7 @@ export function TurnProcessCell({ node, sessionId, turnProcess, useRoster, useUi
   }, [open, turnProcess])
   const turn = node?.location?.turn?.turn ?? node?.data?.turn
   const start = node?.location?.turn?.start?.time
+  const roster = useRoster(value => value)
   const hidden = useRoster(roster => isHiddenTurn(roster, sessionId, turn))
   // Exchange turns hide their replies but still show their trigger chip, so their start
   // counts for separators too.
@@ -1662,7 +1663,6 @@ export function TurnProcessCell({ node, sessionId, turnProcess, useRoster, useUi
   })
   if (fresh) return h(NewDivider)
   // A group chat shows only the conversation: no turn status row there.
-  const roster = useRoster(value => value)
   if (roster?.roomsById?.[sessionId] !== undefined) return h(CellEmpty)
   // The turn's status row: how long the turn took, in the host's wording.
   const row = turnStatusRow(node)

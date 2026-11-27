@@ -124,17 +124,6 @@ const cellProps = (root, { sessionId = 'room', roster = team(), actions = {} } =
   actions: { noteLive: () => {}, ...actions },
 })
 // 宿主交给工具视图的东西：调用的身份、它的阶段与它的 block。
-const toolProps = (block, { sessionId = 'room', roster = team() } = {}) => ({
-  sessionId,
-  toolName: block.name,
-  phase: block.kind === 'tool-result' ? 'result' : 'start',
-  block,
-  useRoster: select => select(roster),
-  useUi: select => select({ reactions: {}, visits: {} }),
-  useWork: select => select({ bots: {} }),
-  useHeldCards: select => select({}),
-  actions: { noteLive: () => {} },
-})
 // 一个普通工具调用：群里不画它，单聊里交给宿主自己的工具视图画。
 const plainCall = (callId = 'bash') => ({
   kind: 'tool-result', name: callId, callId, turn: 1,

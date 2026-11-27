@@ -1959,6 +1959,13 @@ export function install(rt) {
         ;(held.pluginHiddenScoped ??= new Set()).add(def.name)
         continue
       }
+      // A scope that already carries a tool of this name has its own tool set: the host
+      // registered one there, or another plugin did. The shadow would take that name away
+      // from it, so it stands aside.
+      if (!relayOnly && rt.scopeShadows?.includes(def)) {
+        const own = agent.ctx.tools?.get?.(def.name, agent)
+        if (own !== undefined && own !== def) continue
+      }
       try {
         const dispose = agent.ctx.tools.register(def)
         if (typeof dispose === 'function') {

@@ -73,5 +73,10 @@ test('the mode comes from the surface the plugin owns', () => {
   // width, which is a different thing entirely.
   assert.match(index, /const surface = createSource\(\{ mode: readMode\(\)/)
   // The hooks carry it, and the host turns a hook into its `useXxx` prop.
-  assert.match(index, /hooks: \{ roster, ui, activity, work, memoryNews, registry, turnClock, live, computer, cards, heldCards, browserPages, browserTabs, browserHolds, surface,/)
+  // The hooks carry it, and the host turns a hook into its `useXxx` prop. The list
+  // grows as the host and the plugin add hooks, so each one is checked on its own.
+  const hooks = index.slice(index.indexOf('const face = () => ({ actions, hooks: {'))
+  for (const hook of ['roster', 'ui', 'activity', 'work', 'memoryNews', 'registry', 'turnClock', 'live', 'computer', 'cards', 'heldCards', 'browserPages', 'browserTabs', 'browserHolds', 'surface']) {
+    assert.match(hooks, new RegExp(`\\b${hook}[,}]|\\b${hook},`), `the face carries the ${hook} hook`)
+  }
 })

@@ -50,7 +50,8 @@ function start(team, { home: existingHome, keepHome = false, inflight, models = 
   if (keys !== undefined) Object.assign(services, keyed(ctx, new Set(keys), records))
   if (selection !== undefined) {
     const baseGet = ctx.get
-    ctx.get = name => name === 'agentDefaultModel' ? { currentSelection: () => selection } : baseGet(name)
+    // saveSelection keeps the default model when a Bot's own pick replaces it (#v0.4.0).
+    ctx.get = name => name === 'agentDefaultModel' ? { currentSelection: () => selection, saveSelection: async () => {} } : baseGet(name)
   }
   const workspaces = new Map()
   const sent = []

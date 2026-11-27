@@ -88,6 +88,9 @@ export { defineBotPlugin, defineBrowserProvider } from './src/host/plugins/sdk.j
 // Written out here rather than re-exported from entry.js: the tests read this list out of
 // index.js by name to check that a service the tools reach for is declared (test/fake-ctx.js),
 // and a re-export leaves nothing to read. entry.js is the plugin entry's copy for DSH.
+//
+// The filesystem service is not in it: the tools that use it take it with ctx.get?.('fs')
+// and say so when the host has none, so a host without it still loads the plugin.
 export const name = 'ds-bot'
 export const inject = ['llm', 'tools', 'systemPrompt', 'sessionController', 'sessions', 'sessionTitle', 'workspaceRegistry', 'connection', 'fs']
 

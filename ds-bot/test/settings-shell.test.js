@@ -482,10 +482,10 @@ body[data-bt-motion=lively] .bt-mark{animation:none}`
   const shellOwn = styles.botOwnCss(styles.SHELL_CSS)
   assert.doesNotMatch(shellOwn, /class\*=/)
   assert.match(shellOwn, /\.bt-settings-nav\{/)
-  // 暗色主题变量跟随 BASE_CSS 安装（Agent 页也需暗色），见上面的说明。
-  const baseOwn = styles.botOwnCss(styles.BASE_CSS)
-  assert.match(baseOwn, /body\[data-ds-dark-theme\]\{--bt-im-telegram:/)
-  assert.doesNotMatch(shellOwn, /body\[data-ds-dark-theme\]\{--bt-im-telegram:/)
+  // 暗色主题变量自上游 v0.4.0 起放在 SHELL_CSS（classic Agent 页由宿主主题兜底），
+  // BASE_CSS 只留经典 Agent 页自己的规则，不再重复定义变量。
+  assert.match(styles.SHELL_CSS, /body\[data-ds-dark-theme\]\{--bt-im-telegram:/)
+  assert.doesNotMatch(styles.botOwnCss(styles.BASE_CSS), /body\{--bt-im-telegram:/)
 })
 
 test('in Agent mode, General offers the way back to Bot mode', () => {
