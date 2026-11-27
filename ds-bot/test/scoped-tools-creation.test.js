@@ -454,7 +454,7 @@ test('a Bot Session gets its eligible team tools in its own scope', async (t) =>
   t.after(host.stop)
   await host.call('state', {})
   await host.agentCreated('a')
-  const expected = [...TEAM_TOOLS].filter(name => !['read_browser', 'read_document', 'group_relay', ...CATALOG_PACK_TOOLS].includes(name)).sort()
+  const expected = [...TEAM_TOOLS, 'read', 'write', 'edit'].filter(name => !['read_browser', 'read_document', 'group_relay', ...CATALOG_PACK_TOOLS].includes(name)).sort()
   assert.deepEqual(scopedNames(host, 'a').sort(), expected)
 })
 
@@ -741,7 +741,7 @@ test("a Bot's own Session the creation path missed gets the whole scope at the a
   await host.call('state', {})
   const agent = host.agentOf('a')
   const assembled = await assemble(host, agent, { tools: [{ name: 'read' }], sections: [] })
-  const expected = [...TEAM_TOOLS].filter(name => !['read_browser', 'read_document', 'group_relay', ...CATALOG_PACK_TOOLS].includes(name)).sort()
+  const expected = [...TEAM_TOOLS, 'read', 'write', 'edit'].filter(name => !['read_browser', 'read_document', 'group_relay', ...CATALOG_PACK_TOOLS].includes(name)).sort()
   assert.deepEqual(scopedNames(host, 'a').sort(), expected)
   // The scoped `read` replaces the host's own entry of that name, so the list
   // holds it once.
