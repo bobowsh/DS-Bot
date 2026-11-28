@@ -218,7 +218,7 @@ export function watchReleases({ current, arch, fetch = globalThis.fetch, ask, op
         }
         const releases = await response.json()
         if (!Array.isArray(releases)) {
-          log.error('DS Bot: update check failed: releases response is not an array')
+          log.error('LinkHarness: update check failed: releases response is not an array')
           set({ phase: 'failed' })
           return null
         }

@@ -1357,6 +1357,9 @@ test('plugin main host entry (plugin.js) mounts under strict sibling-fiber Cordi
     },
     sessionTitle: { rename: async () => {} },
     sessions: { flush: async () => {} },
+    // The plugin declares `fs` in its inject (the encoding shadows read through it),
+    // so a strict host has to provide it too.
+    fs: { resolve: async () => ({ path: home }), readBytes: async () => new Uint8Array() },
   }
   for (const [name, impl] of Object.entries(hostServices)) {
     await root.plugin({
