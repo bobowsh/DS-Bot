@@ -11,11 +11,11 @@ DS Bot 是一支由长期存在的 Bot 组成的团队，构建在 DeepSeek Harn
 
 Bot 团队：
 
-- 每个 Bot 都是一个长期存在的身份，它的工作在 DSH Session 里跑：自己的私聊一个、它所在的每个群一个、上下文满了再开一个新的（旧的仍可读）。每一轮都走 DSH 正常的 agent 循环、工具和模型路由。
-- 团队是协作的：Bot 之间能互相发消息、共享群聊、能看到彼此在干什么。但每个 Bot 仍各自独立跑，互不干扰。
-- Bot 有清晰且互不相同的角色。Main Bot 权限最高：它创建、修改、移除其他 Bot。其他 Bot 没有这些权限。Main Bot 可以有多个。
-- 用户可以定制每个 Bot（名字、角色标签、指令、模型、形象）。
-- 行为必须可靠：Bot 依据证据行动，不越出自己的目标，结果可被核查。
+- Every Bot is a long-lived identity with its own saved profile (instructions, model, thinking level, folder and permissions), not a separate DSH installation profile. Its work runs in DSH Sessions: its own chat, a separate one per group and background task, and fresh parts as needed; long context can also be condensed in place. Model Bots use DSH's agent loop and model service. Local-agent routes use the CLI's own tools, model access and context. Auxiliary calls use the model service outside the agent loop; DeepSeek OCR, TTS and ASR and web search/fetch also make direct service requests. Do not assume every request passes through DSH model routing.
+- The team works together: Bots message each other, share group chats and can see what the other Bots are doing. Each Bot still runs on its own and does not disturb the others.
+- Bots have clear, different roles. A Main Bot has the highest rights: it creates and changes other Bots. Other Bots can change themselves but not other Bots; only the user deletes Bots. There can be more than one Main Bot.
+- Users customize each Bot (name, role label, instructions, model, character). Only the user changes Main Bot status.
+- Behavior must be reliable: a Bot acts on evidence, stays inside its goal, and its results can be checked.
 
 ## 硬规矩
 
@@ -27,7 +27,7 @@ Bot 团队：
 
 ## 常用命令
 
-在 `ds-bot/` 下跑。单元测试和 linter 会用 `dev/harness/` 里的 `@deepseek-ai/*` 包，这些包由 `npm run harness` 按 `dev/harness/package.json` 里写的 DSH 版本从 npm 装上。`DSH_HARNESS` 可以改为指向另一个安装，或指向一个 DeepSeek Harness 源码检出。测试台需要在 `../deepseek-harness`（或 `DSH_HARNESS`）有一个检出，版本按 README 里写的。
+Run in `ds-bot/`. The unit tests and the linter load the `@deepseek-ai/*` packages from `dev/harness/`, which `npm run harness` installs reproducibly from the committed `dev/harness/package-lock.json` at the DSH version in `dev/harness/package.json`. `DSH_HARNESS` points them at another install or at a DeepSeek Harness checkout instead. The test bench needs a checkout at `../deepseek-harness` (or `DSH_HARNESS`), at the DSH version in the README.
 
 ```sh
 npm ci                                 # 仅构建工具（esbuild）
