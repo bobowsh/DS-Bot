@@ -79,7 +79,7 @@ export function checkLoadModules({ appDir }) {
   }
   for (const name of CUSTOM_IDENTIFIERS) {
     if (!new RegExp(`^let [^\\n]*\\b${name}\\b`, 'm').test(source)) {
-      problems.push(`no top-level "let" declaration for "${name}": the slot assignment writes it, and without the declaration the app throws "ReferenceError: ${name} is not defined" at startup (dropped in d539d0ddf)`)
+      problems.push(`no top-level "let" declaration for "${name}": the slot assignment writes it, and without the declaration the app throws "ReferenceError: ${name} is not defined" at startup (the declaration was lost while merging upstream)`)
     }
   }
   return { ok: problems.length === 0, problems, slots: slots.length, imports: imports.length }
