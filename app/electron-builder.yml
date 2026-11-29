@@ -9,7 +9,6 @@ directories:
 files:
   - package.json
   - src/**
-  - ui/dist/**
   - assets/**
   # The LibreOffice engine goes beside the app instead (extraResources).
   - '!node_modules/@deepseek-ai/libreoffice-kit-*{,/**/*}'

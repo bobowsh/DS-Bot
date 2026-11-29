@@ -1,5 +1,6 @@
-// The own-ui alignment overlay: the desktop app turns off DSH's welcome / sign-in / API-key
-// row on every start, keeps the runtime rows, and stops writing when a DSH update drops the row.
+// The own-ui alignment overlay: the desktop app keeps the factory plugins that ship
+// turned off turned off on every start, and realigns the work-details mode the user
+// chose in the profile's own layer.
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,7 +8,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { composeEntries } from '@deepseek-ai/dsh-app-boot'
 import { parse } from 'yaml'
-import { ownUiPatch, reconcileOwnUi, factoryOffNames, factoryOffRows, alignWorkDetailsPatch, OWN_UI_PATCH_NAME } from '../src/own-ui-patch.mjs'
+import { reconcileOwnUi, factoryOffNames, factoryOffRows, alignWorkDetailsPatch, OWN_UI_PATCH_NAME } from '../src/own-ui-patch.mjs'
 
 const UI_ROW = '@deepseek-ai/dsh-client-ui-settings-account'
 
@@ -37,44 +38,15 @@ const made = []
 const track = (user) => { const p = profile(user); made.push(p.dir); return p }
 after(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }) })
 
-test('the overlay disables the UI row with the name it composes to', () => {
-  assert.deepEqual(ownUiPatch(track()), [{ id: 'ui-settings-account', name: UI_ROW, disabled: true }])
-})
-
-test('the row stays off even after the user turns it off in the profile patch', () => {
-  // The same row the user disabled by hand: the written overlay is the same and idempotent.
-  const off = { id: 'ui-settings-account', name: UI_ROW, disabled: true }
-  assert.deepEqual(ownUiPatch(track([off])), [{ id: 'ui-settings-account', name: UI_ROW, disabled: true }])
-})
-
-test('nothing is written when the composition has no such row', () => {
+test('nothing is written when no factory plugin ships off', () => {
   const p = track()
-  p.layers = p.layers.filter(({ packageName }) => packageName !== '@deepseek-ai/dsh-web-app')
-  assert.equal(ownUiPatch(p), undefined)
+  assert.deepEqual(reconcileOwnUi(p), [])
 })
 
-test('reconcileOwnUi writes beside the profiles and the composition honours it', () => {
+test('a stale overlay goes away when nothing ships off anymore', () => {
   const p = track()
-  const [file] = reconcileOwnUi(p)
-  // Outside the profile directory itself, so DSH only reads it through patchFiles.
-  assert.equal(file, join(p.dir, '..', OWN_UI_PATCH_NAME))
-  assert.notEqual(file, p.patchPath)
-  assert.deepEqual(parse(readFileSync(file, 'utf8')), [{ id: 'ui-settings-account', name: UI_ROW, disabled: true }])
-  // What runProfile composes with the overlay among the patchFiles rows: the UI is off, the
-  // runtime and model rows are untouched.
-  const entries = composeEntries([...p.layers.map(layer => layer.patches), ...parse(readFileSync(file, 'utf8'))])
-  assert.equal(entries.find(entry => entry.id === 'ui-settings-account')?.disabled, true)
-  for (const id of ['deepseek-account', 'account-controller', 'llm-deepseek']) {
-    assert.notEqual(entries.find(entry => entry.id === id), undefined, `${id} stays mounted`)
-    assert.notEqual(entries.find(entry => entry.id === id)?.disabled, true, `${id} is not disabled`)
-  }
-})
-
-test('a stale overlay goes away when a DSH update drops the row', () => {
-  const p = track()
-  const [file] = reconcileOwnUi(p)
-  assert.ok(existsSync(file))
-  p.layers = p.layers.filter(({ packageName }) => packageName !== '@deepseek-ai/dsh-web-app')
+  const file = join(p.dir, '..', OWN_UI_PATCH_NAME)
+  writeFileSync(file, '- id: ds-harness-remote\n  disabled: true\n', 'utf8')
   assert.deepEqual(reconcileOwnUi(p), [])
   assert.equal(existsSync(file), false)
 })
@@ -94,12 +66,17 @@ test('the factory plugin that ships off is turned off on every start', () => {
     plugins: [{ name: 'ds-harness-remote', version: '0.6.3', disabled: true }],
   })}\n`, 'utf8')
   const [file] = reconcileOwnUi(p, factoryOffNames(home))
+  // Outside the profile directory itself, so DSH only reads it through patchFiles.
+  assert.equal(file, join(p.dir, '..', OWN_UI_PATCH_NAME))
+  assert.notEqual(file, p.patchPath)
   const rows = parse(readFileSync(file, 'utf8'))
   assert.deepEqual(rows.find(row => row.id === 'ds-harness-remote'), { id: 'ds-harness-remote', name: 'ds-harness-remote', disabled: true })
-  // The composed profile honours it: the plugin is off, the account UI row still off.
+  // The composed profile honours it: the plugin is off, the runtime and model rows untouched.
   const entries = composeEntries([...p.layers.map(layer => layer.patches), ...rows])
   assert.equal(entries.find(entry => entry.id === 'ds-harness-remote')?.disabled, true)
-  assert.equal(entries.find(entry => entry.id === 'ui-settings-account')?.disabled, true)
+  for (const id of ['deepseek-account', 'account-controller', 'llm-deepseek', 'ui-settings-account']) {
+    assert.notEqual(entries.find(entry => entry.id === id)?.disabled, true, `${id} is not disabled`)
+  }
 })
 
 test('a factory plugin that is not in the profile gets no row', () => {
