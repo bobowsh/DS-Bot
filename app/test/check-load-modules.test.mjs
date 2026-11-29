@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { checkLoadModules, CUSTOM_MODULES, CUSTOM_IDENTIFIERS, CUSTOM_SLOTS, loadModulesShape } from '../scripts/check-load-modules.mjs'
+import { checkLoadModules, CUSTOM_MODULES, CUSTOM_IDENTIFIERS, CUSTOM_SLOTS, TOP_LEVEL_DEFINITIONS, loadModulesShape } from '../scripts/check-load-modules.mjs'
 
 /** 一个带三个定制模块的 app 目录，main.js 的内容由 main 给出。 */
 function appWith(main, { modules = true } = {}) {
@@ -26,6 +26,8 @@ function appWith(main, { modules = true } = {}) {
 
 const GOOD = `let installFactoryResources, removeDshHomeVariableWithNotice
 let installImportPlugin
+const places0 = () => ({ dataDir: '.' })
+function bundledDataHome(dataDir) { return dataDir }
 async function loadModules() {
   const [browser, views, factory, autoImports, importPlugin] = await Promise.all([
     import('./bot-browser.mjs'), import('./bot-views.mjs'),
@@ -97,8 +99,7 @@ test('a missing custom module file fails', t => {
   assert.ok(result.problems.some(p => p.includes('is missing from src/')), result.problems.join(' | '))
 })
 
-test('a main whose slot assignments have no let declarations fails', t => {
-  // The 0.4.2 shape: the slots and the assignments came back, but the top-level
+test('a main whose slot assignments have no let declarations fails', t => {  // The 0.4.2 shape: the slots and the assignments came back, but the top-level
   // let declarations did not — the app throws "ReferenceError: ... is not defined".
   const { root, appDir } = appWith(`let nothing
 async function loadModules() {
@@ -124,6 +125,36 @@ test('a main that declares the slot identifiers passes', () => {
   const source = readFileSync(new URL('../src/main.mjs', import.meta.url), 'utf8')
   for (const name of CUSTOM_IDENTIFIERS) {
     assert.ok(new RegExp(`^let [^\\n]*\\b${name}\\b`, 'm').test(source), `src/main.mjs declares ${name} with let`)
+  }
+})
+
+test('a main that calls a top-level helper with no definition fails', t => {
+  // The places0 shape: the calls came back from a merge, the definition did not —
+  // "ReferenceError: places0 is not defined" at boot.
+  const { root, appDir } = appWith(`let installFactoryResources, removeDshHomeVariableWithNotice
+let installImportPlugin
+async function loadModules() {
+  const [browser, views, factory, autoImports, importPlugin] = await Promise.all([
+    import('./bot-browser.mjs'), import('./bot-views.mjs'),
+    import('./factory.mjs'), import('./auto-import.mjs'), import('./import-plugin.mjs'),
+  ])
+  ;({ installFactoryResources } = factory)
+  ;({ removeDshHomeVariableWithNotice } = autoImports)
+  ;({ installImportPlugin } = importPlugin)
+}
+function later() { return places0().dataDir }
+`)
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const result = checkLoadModules({ appDir })
+  assert.equal(result.ok, false)
+  assert.ok(result.problems.some(p => p.includes('no top-level definition for "places0"')), result.problems.join(' | '))
+})
+
+test('a main that defines the watched top-level helpers passes', () => {
+  // The real main.mjs must define every watched identifier at the top level.
+  const source = readFileSync(new URL('../src/main.mjs', import.meta.url), 'utf8')
+  for (const name of TOP_LEVEL_DEFINITIONS) {
+    assert.ok(new RegExp(`^let [^\\n]*\\b${name}\\b|^const ${name}\\b|^function ${name}\\b`, 'm').test(source), `src/main.mjs defines ${name} at the top level`)
   }
 })
 

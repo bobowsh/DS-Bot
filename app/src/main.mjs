@@ -109,6 +109,16 @@ let downloadSaver, chooseLocations, defaultPlaces, lang, pickerLabels, pickRoot,
 let copySessions, findTeam, importTeam, restoreSessions, teamInUse, teamSizes, userDshHome, copyData, copyReason, moveProblem, BUNDLES, CHECK_PROFILE, PROFILE, ImportFlow
 let watchReleases, watchUpdates, RELEASE_PAGE, createMacUpdater, resolveMacAppBundle, readAutoUpdate, writeAutoUpdate, getDshRuntimeVersion, electronUpdater
 
+// The shared agents root of this install, handed to the Host as DSH_AGENTS_HOME the way DSH_HOME
+// is: the Host reads the factory rules (<dataDir>/.agents/AGENTS.md) and the factory skills from
+// it, and a Host without it would read the user's own ~/.agents instead. It must sit beside the
+// data folder with one install and never mix with the other agent tools on the machine.
+const AGENTS_HOME_DIR_NAME = '.agents'
+
+function agentsHomeOf(dataDir) {
+  return join(dataDir, AGENTS_HOME_DIR_NAME)
+}
+
 let mainWindow
 // Settles once the hidden team window exists.
 let mainCreated
@@ -297,6 +307,11 @@ function stopHost() {
   hostStop ??= (host?.stop() ?? Promise.resolve()).catch((error) => { console.error(error) }).finally(() => { stopped = true })
   return hostStop
 }
+
+// The place the app will use, worked out once: the start window asks for the kind of start and
+// the boot needs the places, and both must agree.
+let chosen
+const places0 = () => (chosen ??= chooseLocations())
 
 // A throwaway run (DS_BOT_HOME) asks nothing and shows what a later start shows.
 function startKind() {
@@ -684,6 +699,18 @@ async function removeMade() {
 }
 
 const profileDir = () => join(places.dataDir, 'profiles', PROFILE)
+
+// Where the factory plugins live. The installer moves its data tree beside the program, but a
+// parent it cannot write to (as under Program Files) leaves the copy in the program folder, and
+// the first start reads it from there instead.
+function bundledDataHome(dataDir) {
+  const programData = join(dirname(app.getPath('exe')), 'data')
+  const hasPlugins = root => existsSync(join(root, 'factory', 'plugins.json'))
+  if (hasPlugins(dataDir)) return dataDir
+  if (hasPlugins(programData)) return programData
+  return dataDir
+}
+
 const pnpmEntry = () => join(app.getAppPath(), 'node_modules', 'pnpm', 'bin', 'pnpm.mjs')
 const runtimeDir = () => app.isPackaged ? process.resourcesPath : join(here, '..', 'build', 'runtime')
 
@@ -735,7 +762,7 @@ function newHost() {
   const child = new HostProcess({
     entry: join(here, 'host.mjs'),
     cwd: profileDir(),
-    env: { ...process.env, ...dshTelemetryEnv(places.dataDir), DSH_HOME: places.dataDir, DS_BOT_PORT: String(port), DS_BOT_APP: '1', DS_BOT_APP_VERSION: app.getVersion(), DS_BOT_UI_DIR: join(here, '..', 'ui', 'dist'), DS_BOT_USER_DSH_HOME: userDshHome(), DS_BOT_RUNTIME_DIR: runtimeDir(), ...(app.isPackaged && process.platform === 'darwin' ? { DS_BOT_COMPUTER_HELPER_HOME: join(app.getPath('userData'), 'computer-use') } : {}), ...(places.workspace ? { DS_BOT_WORKSPACE: places.workspace } : {}) },
+    env: { ...process.env, ...dshTelemetryEnv(places.dataDir), DSH_HOME: places.dataDir, DSH_AGENTS_HOME: agentsHomeOf(places.dataDir), DS_BOT_PORT: String(port), DS_BOT_APP: '1', DS_BOT_APP_VERSION: app.getVersion(), DS_BOT_UI_DIR: join(here, '..', 'ui', 'dist'), DS_BOT_USER_DSH_HOME: userDshHome(), DS_BOT_FACTORY_RESOURCES: resourcesDir(), DS_BOT_RUNTIME_DIR: runtimeDir(), ...(startWindow.kind === 'first' ? { DS_BOT_AUTO_IMPORT: '1' } : {}), ...(app.isPackaged && process.platform === 'darwin' ? { DS_BOT_COMPUTER_HELPER_HOME: join(app.getPath('userData'), 'computer-use') } : {}), ...(places.workspace ? { DS_BOT_WORKSPACE: places.workspace } : {}) },
     pnpm: pnpmEntry(),
     onFailure: (error) => { if (mine === attempt) void fail(error) },
     output: hostOutput,
@@ -752,7 +779,7 @@ function newHost() {
 function newCheck(home, list) {
   const cwd = join(home, 'profiles', CHECK_PROFILE)
   mkdirSync(cwd, { recursive: true })
-  return new HostProcess({ entry: join(here, 'host.mjs'), cwd, env: { ...process.env, DSH_HOME: home, DS_BOT_PORT: '0', DS_BOT_CHECK: list, DS_BOT_RUNTIME_DIR: runtimeDir() }, pnpm: pnpmEntry(), onFailure: () => {}, output: hostOutput, redactOutput: false })
+  return new HostProcess({ entry: join(here, 'host.mjs'), cwd, env: { ...process.env, DSH_HOME: home, DSH_AGENTS_HOME: agentsHomeOf(home), DS_BOT_PORT: '0', DS_BOT_CHECK: list, DS_BOT_RUNTIME_DIR: runtimeDir() }, pnpm: pnpmEntry(), onFailure: () => {}, output: hostOutput, redactOutput: false })
 }
 
 /**
