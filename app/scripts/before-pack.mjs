@@ -9,6 +9,7 @@ import { prepareFactorySkills } from './factory-skills-pack.mjs'
 import { prepareBundledPlugins, packDataArchive } from './bundled-plugin.mjs'
 import { prepareLanguageServers } from './factory-lsp-pack.mjs'
 import { patchForPack } from './fs-writebytes-patch.mjs'
+import { checkLoadModules } from './check-load-modules.mjs'
 
 const WHERE = {
   darwin: { x64: 'on an Intel Mac, or under Rosetta with an x64 Node', arm64: 'on a Mac with Apple silicon' },
@@ -54,7 +55,7 @@ export function factoryManifest(appDir) {
   return JSON.parse(readFileSync(join(appDir, 'factory.manifest.json'), 'utf8'))
 }
 
-export async function beforePack(context, prepare = preparePrimaryRuntime, exists = existsSync, prepareSkills = prepareFactorySkills, preparePlugins = prepareBundledPlugins, prepareServers = prepareLanguageServers, packData = packDataArchive, patchFs = patchForPack) {
+export async function beforePack(context, prepare = preparePrimaryRuntime, exists = existsSync, prepareSkills = prepareFactorySkills, preparePlugins = prepareBundledPlugins, prepareServers = prepareLanguageServers, packData = packDataArchive, patchFs = patchForPack, checkModules = checkLoadModules) {
   const targets = []
   for (const archToNames of context.packager?.packagerOptions?.targets?.values() ?? [])
     for (const arch of archToNames.keys()) targets.push(Arch[arch])
@@ -63,6 +64,15 @@ export async function beforePack(context, prepare = preparePrimaryRuntime, exist
   const appDir = context.packager?.appDir ?? context.packager?.projectDir
   if (typeof appDir === 'string' && !exists(join(appDir, 'ui', 'dist', 'index.html'))) {
     throw new Error('The built frontend (ui/dist/index.html) is missing. Run `npm run build` before packaging.')
+  }
+  // The app's own modules must be wired into loadModules: the upstream app has no factory
+  // plugins, no auto import and no import plugin, so merging it in tends to drop their
+  // destructuring slots while the assignments below them stay — and the package then fails to
+  // start with "factory is not defined". Checked before the slow download, with the same
+  // footing as the writeBytes patch.
+  const modules = checkModules({ appDir })
+  if (!modules.ok) {
+    throw new Error(`the app would not start: ${modules.problems.join('; ')}`)
   }
   // The byte channel the shadow write/edit needs has to be in the Host before anything ships.
   // Patching first means a moved anchor stops the build before the Office runtime is downloaded,
