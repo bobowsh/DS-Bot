@@ -298,6 +298,11 @@ function stopHost() {
   return hostStop
 }
 
+// The place the app will use, worked out once: the start window asks for the kind of start and
+// the boot needs the places, and both must agree.
+let chosen
+const places0 = () => (chosen ??= chooseLocations())
+
 // A throwaway run (DS_BOT_HOME) asks nothing and shows what a later start shows.
 function startKind() {
   if (process.env.DS_BOT_HOME) return 'later'
