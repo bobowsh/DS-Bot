@@ -239,15 +239,38 @@ export function placesFor() {
  */
 export function chooseLocations() {
   if (process.env.DS_BOT_HOME) return { dataDir: process.env.DS_BOT_HOME, workspace: process.env.DS_BOT_WORKSPACE || undefined }
-  const saved = readSavedLocations(locationsFile(app.getPath('userData')))
-  if (saved) return { dataDir: saved.dataDir, workspace: saved.workspace, freeAtStart: roomOf(saved.freeAtStart) }
-  const { dataDir, workspace } = defaultPlaces()
+  const { dataDir, workspace } = placesFor()
+  // The folders the places name are made right away: the data folder is written to
+  // whatever the start does next, and the workspace with it.
+  makePlaces(dataDir, workspace)
   const offer = offerOf(dataDir)
-  if (offer !== undefined) {
-    if (saved === null) console.warn('DS Bot: ignoring invalid locations.json; using default locations')
-    return { dataDir, workspace, offer }
+  // A first start with a team to offer waits for the answer: the place the user picks on the
+  // card is the one that is saved, so nothing is written before that. Every other start has its
+  // place already, and writes it so that the free space of the drive is measured while it goes on.
+  if (offer === undefined) saveLocations({ dataDir, workspace })
+  // A saved place is not used, but its free-space reading still belongs to this data folder: a
+  // later start shows the place line again when a fifth of that reading is left (start-window §5).
+  // Only a reading for the very same folder is kept, so an install that moved never inherits the
+  // numbers of a folder it no longer owns.
+  const saved = readSavedLocations(locationsFile(app.getPath('userData')))
+  const freeAtStart = saved && resolve(saved.dataDir) === resolve(dataDir) ? roomOf(saved.freeAtStart) : undefined
+  if (offer !== undefined) return { dataDir, workspace, offer }
+  return { dataDir, workspace, freeAtStart }
+}
+
+/**
+ * The folders the places name, made so that the first run finds them there. A folder that
+ * cannot be made is left to the start that writes into it: the app says so when it fails.
+ * @param {string} dataDir - where the data goes
+ * @param {string} [workspace] - where the team's files go
+ */
+function makePlaces(dataDir, workspace) {
+  for (const dir of [dataDir, workspace]) {
+    if (dir === undefined) continue
+    try {
+      mkdirSync(dir, { recursive: true })
+    } catch (error) {
+      console.error(`LinkHarness: the folder ${dir} was not made: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
-  // There is nothing to copy, so the first run ends with the chosen places.
-  saveLocations({ dataDir, workspace })
-  return { dataDir, workspace }
 }
