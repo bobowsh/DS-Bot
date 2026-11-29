@@ -45,6 +45,15 @@ export function officeRuntimeRequest(context) {
   }
 }
 
+/**
+ * The factory manifest: the list of plugins and skills the build carries, kept by people in
+ * app/factory.manifest.json. Every entry carries the version the package must ship.
+ * @param {string} appDir - the app directory
+ */
+export function factoryManifest(appDir) {
+  return JSON.parse(readFileSync(join(appDir, 'factory.manifest.json'), 'utf8'))
+}
+
 export async function beforePack(context, prepare = preparePrimaryRuntime, exists = existsSync, prepareSkills = prepareFactorySkills, preparePlugins = prepareBundledPlugins, prepareServers = prepareLanguageServers, packData = packDataArchive, patchFs = patchForPack) {
   const targets = []
   for (const archToNames of context.packager?.packagerOptions?.targets?.values() ?? [])

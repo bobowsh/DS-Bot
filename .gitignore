@@ -54,3 +54,10 @@ __pycache__/
 # log under tmp/gitgraph-patch/.
 tmp/
 app/tmp/
+
+# Test-run logs written at the repository root (a TAP dump, a failure listing). A redirected
+# `node --test > some-fail.txt` lands here, outside the folders above.
+/*-tap*.txt
+/*-fail.txt
+/ours-tap*.txt
+/final*tap*.txt

@@ -21,7 +21,7 @@ import { ComposerPlus, ComposerVoice, DraftKeeper, menuIcons } from './composer.
 import { CHATS_SOURCE, atSources } from './at-menu.js'
 import { BtwDock, BtwTurnTail } from './btw.js'
 import { SIDE_CSS, sideSource } from './side-chat.js'
-import { VOICE_BUNDLE } from './speech.js'
+import { VOICE_BUNDLE, closingReplyText } from './speech.js'
 import { sameVersion } from './dsh-offer.js'
 import { QuestionCard, QuestionDock } from './questions.js'
 import { BranchChip, BRANCH_CSS } from './branch-chip.js'
@@ -48,7 +48,7 @@ import { BOT_SETTINGS_CSS } from './bot-settings.js'
 import { BOT_MODELS_CSS } from './bot-models-page.js'
 import { AGENT_CARDS_CSS } from './agent-cards.js'
 import { AVATAR_LIBRARY_CSS } from './avatar-library.js'
-import { TURN_ERROR_CSS } from './turn-error.js'
+import { FailureCell, TURN_ERROR_CSS } from './turn-error.js'
 import { GOAL_CSS } from './goal.js'
 import { GROUP_SETTINGS_CSS } from './group-settings.js'
 import { FOLDER_CSS } from './folder-menu.js'
@@ -91,14 +91,38 @@ import { TextSelectionAction, ANNOTATION_CSS } from './text-annotation.js'
 import { installAgentForks } from './agent-fork.js'
 import { createAvatarRefCache } from './avatar-refs.js'
 import { watchBotCompletions } from './bot-completions.js'
+import { callServiceMethod, createSessionStatusSource, hasContextProperty, readServiceMember } from './host-service.js'
 
-export const inject = ['sessions', 'uiWorkspace', 'uiConversation', 'slots', 'theme', 'layout', 'configForms']
+export const inject = ['sessions', 'uiWorkspace', 'uiConversation', 'uiSession', 'slots', 'theme', 'layout', 'configForms']
 
 const WINDOWS = globalThis.navigator?.userAgentData?.platform === 'Windows' || /^Win/u.test(globalThis.navigator?.platform ?? '')
 
 export function apply(ctx) {
   ctx.effect(() => installTitle(document), 'ds-bot: window title')
-  ctx.effect(() => installLocale(ctx.get('locale')), 'ds-bot: interface copy')
+  // Install synchronously when `locale` is already active so cold-start `state` pulls
+  // and desktop tray labels use the user's language on the first tick, while the child
+  // `ctx.inject(['locale'], ...)` fiber handles late arrival and reloads.
+  ctx.effect(() => {
+    const initialLocale = ctx.get('locale')
+    let offInitial = initialLocale ? installLocale(initialLocale) : null
+    const releaseInitial = () => {
+      const off = offInitial
+      offInitial = null
+      off?.()
+    }
+    const fiber = ctx.inject(['locale'], (scope) => {
+      scope.effect(() => {
+        releaseInitial()
+        return installLocale(scope.locale)
+      }, 'ds-bot: interface copy')
+    })
+    return () => {
+      releaseInitial()
+      return fiber.dispose()
+    }
+  }, 'ds-bot: interface copy lifecycle')
+  const sessionStatus = createSessionStatusSource(ctx)
+  ctx.effect(() => () => sessionStatus.dispose(), 'ds-bot: session status')
   const roster = createSource(EMPTY_ROSTER)
   migrateStorage()
   const unreadStore = sharedMap(STORAGE.unread)
@@ -135,9 +159,8 @@ export function apply(ctx) {
   const isAgentSessionId = id => isAgentSession(roster.getSnapshot(), agentSessionCache, id) || pendingAdopt.has(id)
   const agentOfSession = id => roster.getSnapshot().agentOf[id] ?? pendingAdopt.get(id)
   // The workspace a Session lives in, for follow-up creates and switch detection.
-  const workspaces = ctx.get('workspaces')
   const workspaceOf = (sessionId) => {
-    const items = workspaces?.list?.getSnapshot()?.items ?? []
+    const items = readServiceMember(ctx, 'workspaces', 'list')?.getSnapshot()?.items ?? []
     return items.find(item => item.sessionIds?.includes(sessionId))?.workspaceId
   }
   // A navigation this plugin started: the surface effect trusts the id it lands on.
@@ -1091,7 +1114,7 @@ export function apply(ctx) {
   actions.canSignIn = () => Boolean(actions.signInEntry())
   actions.signIn = () => ui.set(state => ({ ...state, signIn: (state.signIn ?? 0) + 1 }))
   actions.closeSignIn = () => ui.set(state => ({ ...state, signIn: null }))
-  actions.accountT = () => ctx.get('locale').bind('settings.account')
+  actions.accountT = () => ctx.get('locale')?.bind?.('settings.account') ?? (key => key)
   // DS Bot's own Plugins panel works consistently in both the desktop app and plugin mode.
   actions.hasPlugins = () => true
   actions.openPlugins = (focus = null) => actions.openSettings('plugins', focus)
@@ -1115,6 +1138,18 @@ export function apply(ctx) {
   actions.voiceSetup = () => {
     const navigation = ctx.get('pluginNavigation')
     return navigation ? () => navigation.openBundle(VOICE_BUNDLE) : null
+  }
+  // The full text the voice chat reads aloud: the turn's closing Assistant
+  // message, not the turn outline's bounded preview. undefined while the chat
+  // view has not materialized the turn; null when the Session is not bound.
+  actions.closingReply = (sessionId, turn) => {
+    try {
+      const binding = ctx.sessions.binding(sessionId)
+      if (binding === undefined) return null
+      return closingReplyText(ctx.uiConversation.binding(binding).target('chat').getSnapshot(), turn)
+    } catch {
+      return null
+    }
   }
   // The install runs on the host; the check loop follows it every two seconds.
   actions.installUpdate = async () => {
@@ -1339,9 +1374,8 @@ export function apply(ctx) {
   // question disappears externally (never on explicit submit, skip, scroll, or switch).
   ctx.effect(() => {
     const offRoster = roster.subscribe(() => { questionDrafts.reconcileRoster(roster.getSnapshot()) })
-    const sessionStatus = ctx.get('uiSession')?.sessionStatus
-    const offStatus = sessionStatus?.subscribe?.(() => { questionDrafts.reconcileBlocking(sessionStatus.getSnapshot(), roster.getSnapshot()) })
-    return () => { offRoster(); offStatus?.() }
+    const offStatus = sessionStatus.source.subscribe(() => { questionDrafts.reconcileBlocking(sessionStatus.source.getSnapshot(), roster.getSnapshot()) })
+    return () => { offRoster(); offStatus() }
   }, 'ds-bot: rescue interrupted question drafts')
   ctx.effect(() => noticeApprovals({
     work,
@@ -1440,7 +1474,7 @@ export function apply(ctx) {
     // The column takes the drawer's space: hand it over first.
     actions.closePanel()
     try {
-      ctx.get('sidebarRight')?.openTab('terminal')
+      callServiceMethod(ctx, 'sidebarRight', 'openTab', 'terminal')
     } catch (error) {
       actions.reportError(error, 'right-sidebar')
     }
@@ -1450,7 +1484,7 @@ export function apply(ctx) {
   actions.openFiles = () => {
     actions.closePanel()
     try {
-      ctx.get('sidebarRight')?.openTab('files')
+      callServiceMethod(ctx, 'sidebarRight', 'openTab', 'files')
     } catch (error) {
       actions.reportError(error, 'right-sidebar')
     }
@@ -1463,39 +1497,54 @@ export function apply(ctx) {
   // an attribute batch inside it is the switch revealing that Session's own
   // column — the drawer wins and folds it back — while one outside it is the
   // user's own opening and takes the space.
-  ctx.effect(() => {
-    const sidebar = ctx.get('sidebarRight')
-    if (!sidebar) return undefined
-    let open = rightColumnOpen(document)
-    // Long enough for a fullscreen panel's slide, which reports only once it ends.
-    const switchWindow = createSwitchWindow(done => setTimeout(done, 400))
-    const collapseColumn = () => {
-      try {
-        if (sidebar.isExpanded()) sidebar.toggleExpanded()
-      } catch (error) {
-        actions.reportError(error, 'right-sidebar')
+  ctx.inject(['sidebarRight'], (scope) => {
+    scope.effect(() => {
+      let open = rightColumnOpen(document)
+      // Long enough for a fullscreen panel's slide, which reports only once it ends.
+      const switchWindow = createSwitchWindow(done => setTimeout(done, 400))
+      const collapseColumn = () => {
+        try {
+          if (callServiceMethod(scope, 'sidebarRight', 'isExpanded')) callServiceMethod(scope, 'sidebarRight', 'toggleExpanded')
+        } catch (error) {
+          actions.reportError(error, 'right-sidebar')
+        }
       }
-    }
-    const observer = new MutationObserver(() => {
-      const next = rightColumnOpen(document)
-      const opening = next && !open
-      open = next
-      const verdict = opening ? columnOpened(ui.getSnapshot().details !== null, switchWindow.pending) : null
-      if (verdict === 'close-drawer') actions.closePanel()
-      else if (verdict === 'collapse-column') collapseColumn()
-    })
-    observer.observe(document.documentElement, {
-      subtree: true, attributes: true, attributeFilter: RIGHTBAR_ATTRIBUTES,
-    })
-    const offMounted = sidebar.mounted.subscribe(() => switchWindow.moved())
-    let drawer = ui.getSnapshot().details !== null
-    const offUi = ui.subscribe(() => {
-      const next = ui.getSnapshot().details !== null
-      if (next && !drawer && drawerOpened(rightColumnOpen(document)) === 'collapse-column') collapseColumn()
-      drawer = next
-    })
-    return () => { observer.disconnect(); offMounted(); offUi() }
-  }, 'ds-bot: one right panel')
+      const observer = new MutationObserver(() => {
+        const next = rightColumnOpen(document)
+        const opening = next && !open
+        open = next
+        const verdict = opening ? columnOpened(ui.getSnapshot().details !== null, switchWindow.pending) : null
+        if (verdict === 'close-drawer') actions.closePanel()
+        else if (verdict === 'collapse-column') collapseColumn()
+      })
+      observer.observe(document.documentElement, {
+        subtree: true, attributes: true, attributeFilter: RIGHTBAR_ATTRIBUTES,
+      })
+      let offDirectMounted = null
+      const releaseDirectMounted = () => {
+        const off = offDirectMounted
+        offDirectMounted = null
+        off?.()
+      }
+      const mountedFiber = scope.inject(['sidebarRight.mounted'], (mountedScope) => {
+        mountedScope.effect(() => {
+          releaseDirectMounted()
+          const off = mountedScope['sidebarRight.mounted']?.subscribe?.(() => switchWindow.moved())
+          return () => { off?.() }
+        }, 'ds-bot: sidebarRight.mounted')
+      })
+      if (!hasContextProperty(scope, 'sidebarRight.mounted')) {
+        offDirectMounted = scope.sidebarRight?.mounted?.subscribe?.(() => switchWindow.moved()) ?? null
+      }
+      let drawer = ui.getSnapshot().details !== null
+      const offUi = ui.subscribe(() => {
+        const next = ui.getSnapshot().details !== null
+        if (next && !drawer && drawerOpened(rightColumnOpen(document)) === 'collapse-column') collapseColumn()
+        drawer = next
+      })
+      return () => { observer.disconnect(); releaseDirectMounted(); mountedFiber.dispose(); offUi() }
+    }, 'ds-bot: one right panel')
+  })
 
   // A Bot surface owns the cells it shadows. It starts far below the -10 that plugins
   // commonly use and goes below whatever already holds the cell, so a plugin that
@@ -1691,6 +1740,8 @@ export function apply(ctx) {
     // The turn's own process seat: the team keeps the fold open, so a Bot chat
     // is flat in every work-details mode.
     () => shadow('conversation.chat.node', { key: 'turn-process', priority: BOT_PRIORITY, locale: 'chat', inject: face }, TurnProcessCell),
+    // A failed turn shows what the user can do about it instead of the provider's raw text.
+    () => shadow('conversation.chat.node', { key: 'turn-error', priority: BOT_PRIORITY, locale: 'chat', inject: face }, FailureCell),
     // DSH's own turn tail stays, so what other plugins add there shows, such as the
     // cards of the files a turn delivered; its copy and branch row is hidden.
     () => shadow('conversation.chat.turnTail', { id: 'bot-relay-tail', order: 900, priority: BOT_PRIORITY, inject: face }, RelayTail),
@@ -1893,7 +1944,7 @@ export function apply(ctx) {
   }, 'ds-bot: agent surface')
 
   ctx.effect(() => watchBotCompletions({
-    roster, sessions: ctx.sessions.list, statuses: ctx.get('uiSession')?.sessionStatus, unread: botCompletions, ui,
+    roster, sessions: ctx.sessions.list, statuses: sessionStatus.source, unread: botCompletions, ui,
   }), 'ds-bot: sidebar completions')
 
   ctx.effect(() => {

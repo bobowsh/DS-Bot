@@ -47,5 +47,5 @@ test('client.js registers a factory that exports apply and inject', () => {
   assert.equal(typeof exports.apply, 'function')
   // `configForms`: the settings page reads the host's work-details mode through the host's own
   // config form, so the interface follows the same switch as the rest of DSH.
-  assert.deepEqual(Array.from(exports.inject), ['sessions', 'uiWorkspace', 'uiConversation', 'slots', 'theme', 'layout', 'configForms'])
+  assert.deepEqual(Array.from(exports.inject), ['sessions', 'uiWorkspace', 'uiConversation', 'uiSession', 'slots', 'theme', 'layout', 'configForms'])
 })
