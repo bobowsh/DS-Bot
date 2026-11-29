@@ -4,11 +4,11 @@
 // importPlugin 三个槽位被上游版本覆盖，而下面三行赋值还在，打出来的包一启动就
 // "ReferenceError: factory is not defined"，用户看到「LinkHarness 没能启动」。
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { checkLoadModules, CUSTOM_MODULES, CUSTOM_SLOTS, loadModulesShape } from '../scripts/check-load-modules.mjs'
+import { checkLoadModules, CUSTOM_MODULES, CUSTOM_IDENTIFIERS, CUSTOM_SLOTS, loadModulesShape } from '../scripts/check-load-modules.mjs'
 
 /** 一个带三个定制模块的 app 目录，main.js 的内容由 main 给出。 */
 function appWith(main, { modules = true } = {}) {
@@ -24,7 +24,9 @@ function appWith(main, { modules = true } = {}) {
   return { root, appDir }
 }
 
-const GOOD = `async function loadModules() {
+const GOOD = `let installFactoryResources, removeDshHomeVariableWithNotice
+let installImportPlugin
+async function loadModules() {
   const [browser, views, factory, autoImports, importPlugin] = await Promise.all([
     import('./bot-browser.mjs'), import('./bot-views.mjs'),
     import('./factory.mjs'), import('./auto-import.mjs'), import('./import-plugin.mjs'),
@@ -93,6 +95,36 @@ test('a missing custom module file fails', t => {
   const result = checkLoadModules({ appDir })
   assert.equal(result.ok, false)
   assert.ok(result.problems.some(p => p.includes('is missing from src/')), result.problems.join(' | '))
+})
+
+test('a main whose slot assignments have no let declarations fails', t => {
+  // The 0.4.2 shape: the slots and the assignments came back, but the top-level
+  // let declarations did not — the app throws "ReferenceError: ... is not defined".
+  const { root, appDir } = appWith(`let nothing
+async function loadModules() {
+  const [browser, views, factory, autoImports, importPlugin] = await Promise.all([
+    import('./bot-browser.mjs'), import('./bot-views.mjs'),
+    import('./factory.mjs'), import('./auto-import.mjs'), import('./import-plugin.mjs'),
+  ])
+  ;({ installFactoryResources } = factory)
+  ;({ removeDshHomeVariableWithNotice } = autoImports)
+  ;({ installImportPlugin } = importPlugin)
+}
+`)
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const result = checkLoadModules({ appDir })
+  assert.equal(result.ok, false)
+  for (const name of CUSTOM_IDENTIFIERS) {
+    assert.ok(result.problems.some(p => p.includes(`"let" declaration for "${name}"`)), `the problem names ${name}: ${result.problems.join(' | ')}`)
+  }
+})
+
+test('a main that declares the slot identifiers passes', () => {
+  // The real main.mjs must declare every slot assignment target at the top level.
+  const source = readFileSync(new URL('../src/main.mjs', import.meta.url), 'utf8')
+  for (const name of CUSTOM_IDENTIFIERS) {
+    assert.ok(new RegExp(`^let [^\\n]*\\b${name}\\b`, 'm').test(source), `src/main.mjs declares ${name} with let`)
+  }
 })
 
 test('the shape reader counts slots and imports', () => {
