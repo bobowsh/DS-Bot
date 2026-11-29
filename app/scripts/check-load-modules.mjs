@@ -28,8 +28,8 @@ export const CUSTOM_MODULES = {
 /** 三行槽位赋值各写到哪个模块顶层的标识符上，它们必须有 let 声明。 */
 export const CUSTOM_IDENTIFIERS = ['installFactoryResources', 'removeDshHomeVariableWithNotice', 'installImportPlugin']
 
-/** main.mjs 顶层必须有定义的标识符：调用在、定义丢就会启动即崩（2026-11-29 的 places0）。 */
-export const TOP_LEVEL_DEFINITIONS = ['places0']
+/** main.mjs 顶层必须有定义的标识符：调用在、定义丢就会启动即崩（2026-11-29 的 places0 / bundledDataHome）。 */
+export const TOP_LEVEL_DEFINITIONS = ['places0', 'bundledDataHome']
 
 /**
  * 从 main.mjs 的源码里读出 loadModules 的解构结构。

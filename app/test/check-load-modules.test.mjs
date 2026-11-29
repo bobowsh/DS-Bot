@@ -27,6 +27,7 @@ function appWith(main, { modules = true } = {}) {
 const GOOD = `let installFactoryResources, removeDshHomeVariableWithNotice
 let installImportPlugin
 const places0 = () => ({ dataDir: '.' })
+function bundledDataHome(dataDir) { return dataDir }
 async function loadModules() {
   const [browser, views, factory, autoImports, importPlugin] = await Promise.all([
     import('./bot-browser.mjs'), import('./bot-views.mjs'),

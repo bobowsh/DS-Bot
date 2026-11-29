@@ -689,6 +689,18 @@ async function removeMade() {
 }
 
 const profileDir = () => join(places.dataDir, 'profiles', PROFILE)
+
+// Where the factory plugins live. The installer moves its data tree beside the program, but a
+// parent it cannot write to (as under Program Files) leaves the copy in the program folder, and
+// the first start reads it from there instead.
+function bundledDataHome(dataDir) {
+  const programData = join(dirname(app.getPath('exe')), 'data')
+  const hasPlugins = root => existsSync(join(root, 'factory', 'plugins.json'))
+  if (hasPlugins(dataDir)) return dataDir
+  if (hasPlugins(programData)) return programData
+  return dataDir
+}
+
 const pnpmEntry = () => join(app.getAppPath(), 'node_modules', 'pnpm', 'bin', 'pnpm.mjs')
 const runtimeDir = () => app.isPackaged ? process.resourcesPath : join(here, '..', 'build', 'runtime')
 
