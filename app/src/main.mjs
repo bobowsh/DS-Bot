@@ -175,6 +175,10 @@ let browserGuests
 let botViews
 let activeShortcuts = []
 let cookieImports
+// Populated by the destructuring of the auto-import slots further down; they used to be
+// declared here and the declarations were dropped in d539d0ddf (see issue for load-modules).
+let installFactoryResources, removeDshHomeVariableWithNotice
+let installImportPlugin
 const cachedImportSources = new Map()
 const activeLiveImports = new Map()
 let liveImportSeq = 0

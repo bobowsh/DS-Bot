@@ -25,6 +25,9 @@ export const CUSTOM_MODULES = {
   importPlugin: './import-plugin.mjs',
 }
 
+/** 三行槽位赋值各写到哪个模块顶层的标识符上，它们必须有 let 声明。 */
+export const CUSTOM_IDENTIFIERS = ['installFactoryResources', 'removeDshHomeVariableWithNotice', 'installImportPlugin']
+
 /**
  * 从 main.mjs 的源码里读出 loadModules 的解构结构。
  * @param {string} source - main.mjs 的内容
@@ -72,6 +75,11 @@ export function checkLoadModules({ appDir }) {
     }
     if (!existsSync(join(appDir, 'src', CUSTOM_MODULES[name].replace('./', '')))) {
       problems.push(`the module ${CUSTOM_MODULES[name]} is missing from src/`)
+    }
+  }
+  for (const name of CUSTOM_IDENTIFIERS) {
+    if (!new RegExp(`^let [^\\n]*\\b${name}\\b`, 'm').test(source)) {
+      problems.push(`no top-level "let" declaration for "${name}": the slot assignment writes it, and without the declaration the app throws "ReferenceError: ${name} is not defined" at startup (dropped in d539d0ddf)`)
     }
   }
   return { ok: problems.length === 0, problems, slots: slots.length, imports: imports.length }
