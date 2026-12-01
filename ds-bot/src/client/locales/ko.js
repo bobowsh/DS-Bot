@@ -1,6 +1,12 @@
 // Korean (ko) localization for DS Bot client and DSH settings namespaces.
 
 export const KO = {
+  'Execution process': 'Execution process',
+  'Model request failed': 'Model request failed',
+  'Could not load execution process. Retrying…': 'Could not load execution process. Retrying…',
+  'Retrying model request': 'Retrying model request',
+  'No process content returned': 'No process content returned',
+  'Queued': 'Queued',
   'Auto review': '자동 검토',
   'Session only': '이 세션만',
   'Permission preset': '권한 프리셋',

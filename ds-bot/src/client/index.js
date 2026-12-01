@@ -81,6 +81,7 @@ import { pruneDrafts } from './draft-keep.js'
 import { createQuestionDrafts } from './question-draft.js'
 import { OPENING_CSS, bindOpeningWait } from './opening.js'
 import { noticeApprovals } from './approval-notices.js'
+import { nativeProcess } from './native-process.js'
 import { listedOpener } from './open-listed.js'
 import { workDetailsToApply, workDetailsToSave } from './work-details.js'
 import { installTitle } from './branding.js'
@@ -98,6 +99,7 @@ export const inject = ['sessions', 'uiWorkspace', 'uiConversation', 'uiSession',
 const WINDOWS = globalThis.navigator?.userAgentData?.platform === 'Windows' || /^Win/u.test(globalThis.navigator?.platform ?? '')
 
 export function apply(ctx) {
+  const process = nativeProcess(ctx)
   ctx.effect(() => installTitle(document), 'ds-bot: window title')
   // Install synchronously when `locale` is already active so cold-start `state` pulls
   // and desktop tray labels use the user's language on the first tick, while the child
@@ -1302,6 +1304,12 @@ export function apply(ctx) {
   // The host's own projection values for a session: its session statistics (turns, steps,
   // the rate it measured) and its token usage. They come from the session list's own snapshot,
   // which is the public way to read them.
+
+  // The native process views a Bot and a group chat draw: the host's own tool and
+  // reasoning renderers, taken from the Slot registry, with this face's sources.
+  actions.processTool = process.tool
+  actions.processReasoning = process.reasoning
+  actions.processTurn = process.turn
 
   const face = () => ({ actions, hooks: { roster, ui, activity, work, memoryNews, registry, turnClock, live, computer, cards, heldCards, rescuedDrafts: questionDrafts.rescued, browserPages, browserTabs, browserHolds, botCompletions, surface, update, frame, sidebarPref, settingsShellHeld } })
   // Since DSH 0.2.1-alpha.3 user text is drawn by rules and a content factory, not the
