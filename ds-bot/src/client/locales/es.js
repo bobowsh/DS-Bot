@@ -1,6 +1,12 @@
 // Spanish (es) localization for DS Bot client and DSH settings namespaces.
 
 export const ES = {
+  'Execution process': 'Execution process',
+  'Model request failed': 'Model request failed',
+  'Could not load execution process. Retrying…': 'Could not load execution process. Retrying…',
+  'Retrying model request': 'Retrying model request',
+  'No process content returned': 'No process content returned',
+  'Queued': 'Queued',
   'Auto review': 'Revisión automática',
   'Session only': 'Solo esta sesión',
   'Permission preset': 'Preajuste de permisos',

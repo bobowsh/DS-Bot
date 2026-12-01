@@ -1,6 +1,12 @@
 // Japanese (ja) localization for DS Bot client and DSH settings namespaces.
 
 export const JA = {
+  'Execution process': 'Execution process',
+  'Model request failed': 'Model request failed',
+  'Could not load execution process. Retrying…': 'Could not load execution process. Retrying…',
+  'Retrying model request': 'Retrying model request',
+  'No process content returned': 'No process content returned',
+  'Queued': 'Queued',
   'Auto review': '自動審査',
   'Session only': 'このセッションのみ',
   'Permission preset': '権限プリセット',

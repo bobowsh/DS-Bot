@@ -9,6 +9,7 @@ import { ChangesCard } from './changes-card.js'
 import { goalEventText } from './goal.js'
 import { colorOf, toolState, BotMark, RoomAvatar } from './mark.js'
 import { CellEmpty } from './cell-empty.js'
+import { GroupProcess } from './process.js'
 import { AskUserCell, SettledQuestion } from './questions.js'
 import { AnsweredReply, ClosedView, WidgetCell } from './widget-cell.js'
 import { SecretToolCell } from './secret-card.js'
@@ -1435,10 +1436,14 @@ function GroupReplies({ sessionId, callId, done, content, roster, actions, useRo
   }))) ?? '[]')
   // 上游式：成员气泡与「正在输入」提示都原地画在这里（群视图里折叠标题被藏掉、
   // 正文平铺展开，所以它们照旧可见），不再搬到轮次尾部。
+  // A member's own tool and reasoning rows draw above the replies; a round that
+  // returned only process content still draws, so it is not an empty turn.
+  const processRows = h(GroupProcess, { roomId: sessionId, callId, done, actions })
   if (replies.length === 0 && pending.length === 0) {
     // A pruned tool result left nothing to draw; keep a marker row instead of an
     // empty turn, which reads as a blank gap on a narrow first paint.
-    return broken ? h('div', { className: 'bt-group-replies' }, h('div', { className: 'bt-event' }, t('The group replies could not be shown'))) : h(CellEmpty)
+    if (broken) return h('div', { className: 'bt-group-replies' }, h('div', { className: 'bt-event' }, t('The group replies could not be shown')))
+    return processRows
   }
   const room = roster.roomsById[sessionId]
   const stacked = stackReplies(replies)
@@ -1450,6 +1455,7 @@ function GroupReplies({ sessionId, callId, done, content, roster, actions, useRo
     }
   }
   return h('div', { className: 'bt-group-replies' },
+    processRows,
     stacked.map(({ reply, index, texts, files, time, duration, claims, changes }, at) => {
       const bot = roster.byId[reply.botId] ?? { id: reply.botId, name: reply.name, color: reply.color ?? 'gray' }
       if (reply.kind === 'user') {
@@ -1712,13 +1718,18 @@ export function ToolCell({ node, sessionId, openFile, useRoster, useUi, useWork,
     ? callTree(root).filter(call => (toolName(call) === 'ask_user' || toolName(call) === 'show_view') && call.callId && closed?.[call.callId] !== undefined)
     : callTree(root)
   const drawn = calls.filter(call => DRAWN.has(toolName(call)) || isComputerCall(toolName(call)))
+  // Every other tool (read, bash, glob, …) draws through the host's own tool renderer:
+  // the chat used to suppress them and show only the activity phrase.
+  const other = actions.processTool === undefined ? [] : calls.filter(call => call.kind === 'tool-result' && !drawn.includes(call))
   // The newest call still running names the work, so a program reads as the tool it is in.
   const running = root.kind === 'tool-result' ? undefined : calls.findLast(call => call.kind !== 'tool-result')
   const note = running ? toolActivity(toolName(running), toolArgs(running).text, findBot, roster.byId[sessionId]) : null
   // A running tool shows only as the activity row's phrase.
   useLiveNote(actions, sessionId, `tool:${root.callId ?? node.key}`, note)
   useShownCards(actions, sessionId, drawn.filter(call => (CARDS.has(toolName(call)) || isComputerCall(toolName(call))) && call.callId).map(call => call.callId))
-  if (drawn.length === 0) return h(CellEmpty)
+  if (drawn.length === 0 && other.length === 0) return h(CellEmpty)
   const env = { sessionId, roster, actions, useRoster, useUi, useWork, findBot, heldCards, openFile, hooks: { useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer } }
-  return h(Fragment, null, drawn.map((call, index) => h(Fragment, { key: call.callId ?? index }, renderCall(call, env))))
+  return h(Fragment, null,
+    other.map((call, index) => h(Fragment, { key: `native-${call.callId ?? index}` }, actions.processTool(call, { sessionId }))),
+    drawn.map((call, index) => h(Fragment, { key: call.callId ?? index }, renderCall(call, env))))
 }

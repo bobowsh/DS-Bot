@@ -1627,6 +1627,7 @@ export function install(rt) {
     slot.explicitCalls = explicitCalls
     const turn = { botId: member.id, sessionId, exchangeId }
     const { started } = round
+    const process = rt.beginGroupProcess?.(room, member, sessionId, exchangeId, round.callId)
     started.push(turn)
     // The read position is the one of this turn's start, and moves only when the
     // delivery lands: a delivery that failed leaves the member where it was.
@@ -1687,6 +1688,7 @@ export function install(rt) {
       else if (busy) rt.roomWaiters.get(exchangeId)?.resolve({ working: true })
     } catch (error) {
       rt.warn('ds-bot: group delivery to %s failed: %s', member.name, error)
+      if (process) process.status = 'failed'
       // A delivery that failed is not a pass: the round shows it. Nothing here can
       // repair a lost Session, so the member's next turn in the group starts a new one.
       const lost = lostSession(error)
@@ -2678,6 +2680,9 @@ export function install(rt) {
     const round = {
       roomId: room.id,
       members: room.members,
+      // The round's call id: the key rt.roomProgress holds, also the group-process
+      // association key the member process views read back.
+      callId: key,
       startSeq,
       goalRevision: room.goal?.revision,
       ...(hasUserPost ? { userMessage: true } : {}),

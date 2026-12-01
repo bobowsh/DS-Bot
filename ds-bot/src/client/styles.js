@@ -1719,6 +1719,18 @@ export const CONVERSATION_CSS = `
 /* DSH's row spans share no semantic hooks beyond the option; keep descriptions
    beside their labels without changing their flex sizing or overflow. */
 [data-trigger-menu] [role=option]>span{text-align:left}
+/* A group round's member processes (process.js). Spoken progress stays in the group
+   message stream, so only the tool and reasoning rows draw here. */
+.bt-process{margin:8px 0 18px;max-width:100%;min-width:0}
+.bt-process-member+.bt-process-member{border-top:1px solid var(--bt-line-2);margin-top:12px;padding-top:12px}
+.bt-process-head{display:flex;align-items:center;gap:10px;font-size:13px;margin-bottom:6px;color:var(--bt-ink-2)}
+.bt-process-head strong{color:var(--bt-ink)}
+.bt-process-text{font-size:14px;line-height:22px;overflow-wrap:anywhere;color:var(--bt-ink-2);margin:6px 0}
+.bt-process-tool{border:1px solid var(--bt-line);border-radius:10px;padding:8px 10px;margin:6px 0;background:var(--bt-card)}
+.bt-process-tool[data-failed]{border-color:var(--bt-ink-3)}
+.bt-process-tool-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--bt-ink)}
+.bt-process-tool-args{font-family:var(--bt-mono,monospace);font-size:12px;color:var(--bt-ink-2);overflow-wrap:anywhere}
+.bt-process-tool-result{margin:6px 0 0;font-family:var(--bt-mono,monospace);font-size:12px;line-height:18px;color:var(--bt-ink-2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
 .bt-think{font-size:13px;line-height:18px;color:var(--bt-ink-2);margin:2px 0 4px;max-width:calc(var(--bt-msg-w) * 100%)}
 body[data-bt-layout=flat] .bt-think{max-width:calc(var(--bt-flat-w) * 100%)}
 .bt-think summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:6px}
