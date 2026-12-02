@@ -1538,28 +1538,33 @@ export function install(rt) {
     }
     await rt.ensureCapabilities(sessionId)
     const promptMode = !handoffFallback && mode === 'steer' ? 'steer' : 'queue'
-    try {
-      await ctx.sessionController.prompt({
-        requestId,
-        sessionId,
-        mode: promptMode,
-        content: blocks,
-      }, AbortSignal.timeout(30_000))
-      rt.noteSendPrompted?.(sessionId, requestId)
-      return { sessionId, alreadyAdmitted: false, durable: false }
-    } catch (error) {
-      if (promptMode === 'steer' && error?.code === 'session/steer-unavailable') {
+    const sendPrompt = async (modeToUse) => {
+      try {
         await ctx.sessionController.prompt({
           requestId,
           sessionId,
-          mode: 'queue',
+          mode: modeToUse,
           content: blocks,
         }, AbortSignal.timeout(30_000))
-        rt.noteSendPrompted?.(sessionId, requestId)
-        return { sessionId, alreadyAdmitted: false, durable: false }
+      } catch (error) {
+        if (rt.isCorruptSessionError?.(error)) {
+          throw await rt.decorateCorruptSessionError(sessionId, error)
+        }
+        throw error
       }
-      throw error
     }
+    try {
+      await sendPrompt(promptMode)
+    } catch (error) {
+      if (promptMode === 'steer' && error?.code === 'session/steer-unavailable') {
+        await sendPrompt('queue')
+      } else {
+        throw error
+      }
+    }
+    rt.clearCorruptSession?.(sessionId)
+    rt.noteSendPrompted?.(sessionId, requestId)
+    return { sessionId, alreadyAdmitted: false, durable: false }
   }
 
   // The user's answer to an ask_user card, from the web or an IM chat. A Bot id or an

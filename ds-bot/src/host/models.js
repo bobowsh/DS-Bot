@@ -549,10 +549,18 @@ export function install(rt) {
       const defaults = ctx.get?.('agentDefaultModel')
       const before = defaults?.currentSelection?.()
       selectedSessions.add(sessionId)
-      const result = await ctx.sessionController.selectModel({
-        sessionId, provider, model,
-        ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
-      })
+      let result
+      try {
+        result = await ctx.sessionController.selectModel({
+          sessionId, provider, model,
+          ...(reasoningEffort === undefined ? {} : { reasoningEffort }),
+        })
+      } catch (error) {
+        if (rt.isCorruptSessionError?.(error)) {
+          throw await rt.decorateCorruptSessionError(sessionId, error)
+        }
+        throw error
+      }
       const saved = result?.selected ?? route
       state.sessionModelSelections ??= {}
       state.sessionModelSelections[sessionId] = { requested: { ...route }, resolved: { ...saved } }
