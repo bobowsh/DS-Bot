@@ -1,0 +1,168 @@
+# Generates and refreshes the repository wiki with openwiki (langchain-ai).
+#
+# Deliberately uses NO third-party actions: this file is mirrored to .gitea/workflows
+# so the internal Gitea runner can run it too, and that network cannot fetch
+# actions/checkout, actions/setup-node, actions/cache or actions/upload-artifact.
+# Everything is done with the runner's own shell, git and node.
+#
+# Requires one repository secret: OPENWIKI_API_KEY (plus OPENWIKI_BASE_URL and
+# OPENWIKI_MODEL when pointing at an OpenAI-compatible gateway instead of the
+# default endpoint). Without a key the job fails with a clear message and writes
+# nothing — see docs/openwiki.md.
+name: OpenWiki
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'init (first full build) or update (incremental refresh)'
+        required: false
+        default: 'update'
+        type: choice
+        options: [update, init]
+      language:
+        description: 'output language tag passed to openwiki (e.g. en, zh)'
+        required: false
+        default: 'en'
+        type: string
+      dry_run:
+        description: 'when true, print the resolved plan and exit without calling the model'
+        required: false
+        default: false
+        type: boolean
+  schedule:
+    # Weekly refresh, Monday 19:00 UTC (Tuesday 03:00 +08:00).
+    - cron: '0 19 * * 1'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: openwiki
+  cancel-in-progress: false
+
+jobs:
+  wiki:
+    name: Generate wiki
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # No actions/checkout: the runner already has the repository at the workflow
+      # ref in its workspace directory.
+      - name: Confirm the workspace and toolchain
+        shell: bash
+        run: |
+          set -eu
+          : "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is required}"
+          cd "$GITHUB_WORKSPACE"
+          echo "workspace: $(pwd)"
+          echo "ref: ${GITHUB_REF:-unknown}"
+          node -v
+          npm -v
+          git --version
+          # openwiki requires node >= 22.22.0; fail early with an actionable message.
+          node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (a<22||(a===22&&b<22)) { console.error(`openwiki needs node >= 22.22.0, runner has ${process.versions.node}`); process.exit(1) }'
+
+      - name: Skip when no model key is configured
+        id: key
+        shell: bash
+        env:
+          OPENWIKI_API_KEY: ${{ secrets.OPENWIKI_API_KEY }}
+        run: |
+          set -eu
+          if [ -z "${OPENWIKI_API_KEY:-}" ]; then
+            echo "OPENWIKI_API_KEY is not set for this repository."
+            echo "Add it in Settings -> Secrets (GitHub) or the repository's Secrets page (Gitea),"
+            echo "then re-run this workflow. See docs/openwiki.md."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Install openwiki
+        if: steps.key.outputs.configured == 'true'
+        shell: bash
+        env:
+          npm_config_registry: ${{ vars.NPM_REGISTRY }}
+        run: |
+          set -eu
+          cd "$GITHUB_WORKSPACE"
+          # A pinned version keeps generated output stable run to run.
+          # --no-audit --no-fund keep the log readable; the internal registry is used
+          # when the repository variable NPM_REGISTRY points at a mirror.
+          npm install --global --no-audit --no-fund openwiki@0.9.0
+          openwiki --version 2>/dev/null || echo "openwiki installed (no --version output)"
+
+      - name: Generate the wiki
+        if: steps.key.outputs.configured == 'true'
+        shell: bash
+        env:
+          OPENWIKI_API_KEY: ${{ secrets.OPENWIKI_API_KEY }}
+          OPENWIKI_BASE_URL: ${{ secrets.OPENWIKI_BASE_URL }}
+          OPENWIKI_MODEL: ${{ secrets.OPENWIKI_MODEL }}
+          CI: '1'
+          OPENWIKI_TELEMETRY_DISABLED: '1'
+          INPUT_MODE: ${{ github.event.inputs.mode }}
+          INPUT_LANGUAGE: ${{ github.event.inputs.language }}
+          INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
+        run: |
+          set -eu
+          cd "$GITHUB_WORKSPACE"
+          MODE="${INPUT_MODE:-update}"
+          LANG_TAG="${INPUT_LANGUAGE:-en}"
+          # openwiki renders an Ink TUI on a real terminal and a framed plain-text
+          # report when stdin is not a TTY (a runner is never a TTY), so --print is
+          # what makes this work headless.
+          ARGS="run --print --language ${LANG_TAG}"
+          if [ "$MODE" = "init" ]; then ARGS="$ARGS --init"; else ARGS="$ARGS --update"; fi
+          if [ "${INPUT_DRY_RUN:-false}" = "true" ]; then
+            echo "dry-run requested: resolving the command only"
+            echo "openwiki $ARGS"
+            exit 0
+          fi
+          echo "running: openwiki $ARGS"
+          # Keep the full log for troubleshooting even when the run fails.
+          set +e
+          openwiki $ARGS 2>&1 | tee openwiki.log
+          STATUS=${PIPESTATUS[0]}
+          set -e
+          echo "openwiki exit: $STATUS"
+          exit "$STATUS"
+
+      - name: Commit the generated wiki
+        if: steps.key.outputs.configured == 'true' && success()
+        shell: bash
+        run: |
+          set -eu
+          cd "$GITHUB_WORKSPACE"
+          # openwiki writes into ./wiki (or refreshes it in place).
+          if [ ! -d wiki ]; then
+            echo "no wiki/ directory was produced; nothing to commit"
+            exit 0
+          fi
+          git config user.name "openwiki-bot"
+          git config user.email "openwiki-bot@users.noreply.github.com"
+          git add wiki
+          if git diff --cached --quiet; then
+            echo "wiki is already up to date"
+            exit 0
+          fi
+          git commit -m "docs(wiki): refresh generated wiki"
+          # Push back to the branch the run started from. The token is provided by the
+          # platform; no third-party action is involved.
+          BRANCH="${GITHUB_REF_NAME:-dev}"
+          git push origin "HEAD:${BRANCH}"
+
+      - name: Report failure details
+        if: failure()
+        shell: bash
+        run: |
+          set -eu
+          cd "$GITHUB_WORKSPACE"
+          if [ -f openwiki.log ]; then
+            echo "----- openwiki.log (tail) -----"
+            tail -n 80 openwiki.log
+          fi
+          echo "If the log shows an authentication error, the stored key is wrong or expired."
+          echo "If it shows a connection error, the runner cannot reach the model endpoint:"
+          echo "point OPENWIKI_BASE_URL at an internal gateway. See docs/openwiki.md."
