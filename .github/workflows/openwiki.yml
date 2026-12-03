@@ -65,8 +65,9 @@ jobs:
           cd "${GITHUB_WORKSPACE}"
           [ -d .git ] || git init .
           git remote remove origin 2>/dev/null || true
-          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          git config --local http.extraheader "AUTHORIZATION: basic ${GITHUB_TOKEN}"
+          # Gitea needs the token in the clone URL (http.extraheader is GitHub-only).
+          GITAUTH="${{ secrets.GITEA_CLONE_TOKEN || secrets.GITHUB_TOKEN }}"
+          git remote add origin "http://x-access-token:${GITAUTH}@192.168.1.10:3000/${GITHUB_REPOSITORY}.git"
           git fetch --depth 1 origin "${GITHUB_REF}"
           git checkout -f FETCH_HEAD
           echo "checked out $(git rev-parse --short HEAD)"
