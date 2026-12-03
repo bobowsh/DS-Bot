@@ -1,24 +1,22 @@
 # Generates and refreshes the repository wiki with openwiki (langchain-ai).
 #
 # No third-party actions: the internal Gitea runner cannot fetch actions/checkout,
-# actions/setup-node, actions/cache or actions/upload-artifact, so every step is a
-# plain command against the runner's own workspace, git and node.
+# actions/setup-node, actions/cache or actions/upload-artifact. The ref is fetched
+# with plain git and all remaining step logic lives in scripts/openwiki-run.mjs.
 #
-# All step logic lives in scripts/openwiki-run.mjs rather than inline shell, because
-# the Windows host runner's `bash` in PATH may be a WSL interpreter. The script picks
-# npm/git invocation per platform, so the same file works on Linux and on Windows.
+# The first step is inline shell because the repository is not on disk yet; every
+# later step calls the checked-out Node script, which handles the platform
+# differences (npm/git invocation, install prefix) itself.
 #
-# Model access goes through the internal OpenAI-compatible gateway, not a public
-# endpoint. The variable names below are the ones openwiki actually reads (verified
-# against its dist/config/constants.js): there is no OPENWIKI_API_KEY/BASE_URL; the
-# provider is selected with OPENWIKI_PROVIDER=openai-compatible and the endpoint and
-# credential use the OPENAI_COMPATIBLE_* names.
+# Model access goes through the internal OpenAI-compatible gateway. The variable
+# names are the ones openwiki actually reads (verified in dist/config/constants.js):
+# OPENWIKI_PROVIDER=openai-compatible, OPENAI_COMPATIBLE_API_KEY,
+# OPENAI_COMPATIBLE_BASE_URL, OPENWIKI_MODEL_ID. There is no OPENWIKI_API_KEY/BASE_URL.
 #
 # Required repository secrets (Gitea and GitHub, same names):
 #   OPENAI_COMPATIBLE_API_KEY   bare key, WITHOUT a leading "Bearer "
 #   OPENAI_COMPATIBLE_BASE_URL  gateway root, e.g. http://192.168.1.102:8326/v1
 #   OPENWIKI_MODEL_ID           e.g. deepseek-v4.1-flash
-# Without them the job prints what is missing and exits cleanly.
 name: OpenWiki
 
 on:
@@ -41,7 +39,6 @@ on:
         default: false
         type: boolean
   schedule:
-    # Weekly refresh, Monday 19:00 UTC (Tuesday 03:00 +08:00).
     - cron: '0 19 * * 1'
 
 permissions:
@@ -54,14 +51,30 @@ concurrency:
 jobs:
   wiki:
     name: Generate wiki
-    # windows-latest: this repository's internal Gitea runner is a Windows host runner.
-    # The step logic is a Node script, so the same job also runs on a Linux runner.
-    runs-on: windows-latest
+    # The internal runner is a Windows host runner labelled windows-latest. The step
+    # logic after checkout is a Node script, so the job also runs on a Linux runner.
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      # No actions/checkout: the runner already has the repository in its workspace.
-      - name: Confirm the workspace and toolchain
+      - name: Fetch the ref
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          cd "${GITHUB_WORKSPACE}"
+          [ -d .git ] || git init .
+          git remote remove origin 2>/dev/null || true
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          git config --local http.extraheader "AUTHORIZATION: basic ${GITHUB_TOKEN}"
+          git fetch --depth 1 origin "${GITHUB_REF}"
+          git checkout -f FETCH_HEAD
+          echo "checked out $(git rev-parse --short HEAD)"
+          ls scripts/openwiki-run.mjs
+
+      - name: Check the model configuration
         id: model
+        shell: bash
         env:
           OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
           OPENAI_COMPATIBLE_BASE_URL: ${{ secrets.OPENAI_COMPATIBLE_BASE_URL }}
@@ -70,6 +83,7 @@ jobs:
 
       - name: Verify the gateway answers
         if: steps.model.outputs.configured == 'true'
+        shell: bash
         env:
           OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
           OPENAI_COMPATIBLE_BASE_URL: ${{ secrets.OPENAI_COMPATIBLE_BASE_URL }}
@@ -78,12 +92,14 @@ jobs:
 
       - name: Install openwiki
         if: steps.model.outputs.configured == 'true'
+        shell: bash
         env:
           npm_config_registry: ${{ vars.NPM_REGISTRY }}
         run: node scripts/openwiki-run.mjs install
 
       - name: Generate the wiki
         if: steps.model.outputs.configured == 'true'
+        shell: bash
         env:
           OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
           OPENAI_COMPATIBLE_BASE_URL: ${{ secrets.OPENAI_COMPATIBLE_BASE_URL }}
@@ -95,10 +111,12 @@ jobs:
 
       - name: Commit the generated wiki
         if: steps.model.outputs.configured == 'true' && success()
+        shell: bash
         run: node scripts/openwiki-run.mjs commit
 
       - name: Report failure details
         if: failure()
+        shell: bash
         env:
           OPENAI_COMPATIBLE_BASE_URL: ${{ secrets.OPENAI_COMPATIBLE_BASE_URL }}
         run: node scripts/openwiki-run.mjs report
