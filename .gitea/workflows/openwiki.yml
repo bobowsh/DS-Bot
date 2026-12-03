@@ -5,10 +5,18 @@
 # actions/checkout, actions/setup-node, actions/cache or actions/upload-artifact.
 # Everything is done with the runner's own shell, git and node.
 #
-# Requires one repository secret: OPENWIKI_API_KEY (plus OPENWIKI_BASE_URL and
-# OPENWIKI_MODEL when pointing at an OpenAI-compatible gateway instead of the
-# default endpoint). Without a key the job fails with a clear message and writes
-# nothing — see docs/openwiki.md.
+# Model access goes through the internal OpenAI-compatible gateway, not a public
+# endpoint. openwiki reads process.env at startup, and the names below are the ones
+# it actually reads (verified against its dist/config/constants.js) — note there is
+# no OPENWIKI_API_KEY/OPENWIKI_BASE_URL; the provider is selected with
+# OPENWIKI_PROVIDER=openai-compatible and the endpoint/credential use the
+# OPENAI_COMPATIBLE_* names.
+#
+# Required repository secrets:
+#   OPENAI_COMPATIBLE_API_KEY   bare key, WITHOUT a leading "Bearer "
+#   OPENAI_COMPATIBLE_BASE_URL  the gateway root, e.g. http://192.168.1.102:8326/v1
+#   OPENWIKI_MODEL_ID           e.g. deepseek-v4.1-flash
+# Without a key the job prints what is missing and exits cleanly.
 name: OpenWiki
 
 on:
@@ -23,10 +31,10 @@ on:
       language:
         description: 'output language tag passed to openwiki (e.g. en, zh)'
         required: false
-        default: 'en'
+        default: 'zh'
         type: string
       dry_run:
-        description: 'when true, print the resolved plan and exit without calling the model'
+        description: 'true: check the gateway credential and print the command, generate nothing'
         required: false
         default: false
         type: boolean
@@ -47,8 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      # No actions/checkout: the runner already has the repository at the workflow
-      # ref in its workspace directory.
+      # No actions/checkout: the runner already has the repository in its workspace.
       - name: Confirm the workspace and toolchain
         shell: bash
         run: |
@@ -60,46 +67,81 @@ jobs:
           node -v
           npm -v
           git --version
-          # openwiki requires node >= 22.22.0; fail early with an actionable message.
           node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (a<22||(a===22&&b<22)) { console.error(`openwiki needs node >= 22.22.0, runner has ${process.versions.node}`); process.exit(1) }'
 
-      - name: Skip when no model key is configured
-        id: key
+      - name: Check the model configuration
+        id: model
         shell: bash
         env:
-          OPENWIKI_API_KEY: ${{ secrets.OPENWIKI_API_KEY }}
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
+          OPENAI_COMPATIBLE_BASE_URL: ${{ secrets.OPENAI_COMPATIBLE_BASE_URL }}
+          OPENWIKI_MODEL_ID: ${{ secrets.OPENWIKI_MODEL_ID }}
         run: |
           set -eu
-          if [ -z "${OPENWIKI_API_KEY:-}" ]; then
-            echo "OPENWIKI_API_KEY is not set for this repository."
-            echo "Add it in Settings -> Secrets (GitHub) or the repository's Secrets page (Gitea),"
-            echo "then re-run this workflow. See docs/openwiki.md."
+          missing=""
+          [ -n "${OPENAI_COMPATIBLE_API_KEY:-}" ] || missing="$missing OPENAI_COMPATIBLE_API_KEY"
+          [ -n "${OPENAI_COMPATIBLE_BASE_URL:-}" ] || missing="$missing OPENAI_COMPATIBLE_BASE_URL"
+          [ -n "${OPENWIKI_MODEL_ID:-}" ] || missing="$missing OPENWIKI_MODEL_ID"
+          if [ -n "$missing" ]; then
+            echo "Missing repository secret(s):$missing"
+            echo "Add them in Settings -> Secrets, then re-run. See docs/openwiki.md."
             echo "configured=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          echo "gateway: ${OPENAI_COMPATIBLE_BASE_URL}  model: ${OPENWIKI_MODEL_ID}"
+          # The stored key may or may not carry a "Bearer " prefix; the workflow always
+          # sends a bare key and adds the header itself, so strip one if present.
+          echo "key looks prefixed: $(case "${OPENAI_COMPATIBLE_API_KEY}" in Bearer*) echo yes;; *) echo no;; esac)"
           echo "configured=true" >> "$GITHUB_OUTPUT"
 
+      - name: Verify the gateway answers
+        if: steps.model.outputs.configured == 'true'
+        shell: bash
+        env:
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
+          OPENAI_COMPATIBLE_BASE_URL: ${{ secrets.OPENAI_COMPATIBLE_BASE_URL }}
+          OPENWIKI_MODEL_ID: ${{ secrets.OPENWIKI_MODEL_ID }}
+        run: |
+          set -eu
+          KEY="${OPENAI_COMPATIBLE_API_KEY#Bearer }"
+          # A plain chat completion proves credential + reachability before the long
+          # generation run; the models list alone does not require a key.
+          node -e '
+            const key = process.env.OPENAI_COMPATIBLE_API_KEY.replace(/^Bearer\s+/i, "").trim();
+            const base = process.env.OPENAI_COMPATIBLE_BASE_URL.replace(/\/$/, "");
+            const model = process.env.OPENWIKI_MODEL_ID;
+            const url = `${base}/chat/completions`;
+            fetch(url, {
+              method: "POST",
+              headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+              body: JSON.stringify({ model, messages: [{ role: "user", content: "reply with ok" }], max_tokens: 8, stream: false }),
+              signal: AbortSignal.timeout(30000),
+            }).then(async r => {
+              const body = await r.text();
+              if (!r.ok) { console.error(`gateway refused: HTTP ${r.status} ${body.slice(0, 300)}`); process.exit(1) }
+              console.log(`gateway ok: HTTP ${r.status}`);
+            }).catch(e => { console.error(`gateway unreachable: ${e.code ?? e.name}: ${e.message}`); process.exit(1) });
+          '
+
       - name: Install openwiki
-        if: steps.key.outputs.configured == 'true'
+        if: steps.model.outputs.configured == 'true'
         shell: bash
         env:
           npm_config_registry: ${{ vars.NPM_REGISTRY }}
         run: |
           set -eu
           cd "$GITHUB_WORKSPACE"
-          # A pinned version keeps generated output stable run to run.
-          # --no-audit --no-fund keep the log readable; the internal registry is used
-          # when the repository variable NPM_REGISTRY points at a mirror.
           npm install --global --no-audit --no-fund openwiki@0.9.0
-          openwiki --version 2>/dev/null || echo "openwiki installed (no --version output)"
+          command -v openwiki && echo "openwiki installed"
 
       - name: Generate the wiki
-        if: steps.key.outputs.configured == 'true'
+        if: steps.model.outputs.configured == 'true'
         shell: bash
         env:
-          OPENWIKI_API_KEY: ${{ secrets.OPENWIKI_API_KEY }}
-          OPENWIKI_BASE_URL: ${{ secrets.OPENWIKI_BASE_URL }}
-          OPENWIKI_MODEL: ${{ secrets.OPENWIKI_MODEL }}
+          OPENWIKI_PROVIDER: openai-compatible
+          OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
+          OPENAI_COMPATIBLE_BASE_URL: ${{ secrets.OPENAI_COMPATIBLE_BASE_URL }}
+          OPENWIKI_MODEL_ID: ${{ secrets.OPENWIKI_MODEL_ID }}
           CI: '1'
           OPENWIKI_TELEMETRY_DISABLED: '1'
           INPUT_MODE: ${{ github.event.inputs.mode }}
@@ -109,47 +151,49 @@ jobs:
           set -eu
           cd "$GITHUB_WORKSPACE"
           MODE="${INPUT_MODE:-update}"
-          LANG_TAG="${INPUT_LANGUAGE:-en}"
-          # openwiki renders an Ink TUI on a real terminal and a framed plain-text
-          # report when stdin is not a TTY (a runner is never a TTY), so --print is
-          # what makes this work headless.
-          ARGS="run --print --language ${LANG_TAG}"
-          if [ "$MODE" = "init" ]; then ARGS="$ARGS --init"; else ARGS="$ARGS --update"; fi
+          LANG_TAG="${INPUT_LANGUAGE:-zh}"
           if [ "${INPUT_DRY_RUN:-false}" = "true" ]; then
-            echo "dry-run requested: resolving the command only"
-            echo "openwiki $ARGS"
+            echo "dry_run: the gateway check above already proved credential and reachability;"
+            echo "would run: openwiki run --print --language ${LANG_TAG} --${MODE}"
             exit 0
           fi
-          echo "running: openwiki $ARGS"
-          # Keep the full log for troubleshooting even when the run fails.
+          # openwiki renders an Ink TUI on a terminal and a framed plain-text report when
+          # stdin is not a TTY, so --print is what makes this work headless.
+          echo "running: openwiki run --print --language ${LANG_TAG} --${MODE}"
           set +e
-          openwiki $ARGS 2>&1 | tee openwiki.log
+          openwiki run --print --language "${LANG_TAG}" "--${MODE}" 2>&1 | tee openwiki.log
           STATUS=${PIPESTATUS[0]}
           set -e
           echo "openwiki exit: $STATUS"
+          # openwiki writes into ./openwiki by default; report what it produced either way.
+          for dir in openwiki wiki; do
+            [ -d "$dir" ] && echo "$dir: $(find "$dir" -name '*.md' | wc -l) markdown file(s)"
+          done
           exit "$STATUS"
 
       - name: Commit the generated wiki
-        if: steps.key.outputs.configured == 'true' && success()
+        if: steps.model.outputs.configured == 'true' && success()
         shell: bash
         run: |
           set -eu
           cd "$GITHUB_WORKSPACE"
-          # openwiki writes into ./wiki (or refreshes it in place).
-          if [ ! -d wiki ]; then
-            echo "no wiki/ directory was produced; nothing to commit"
+          # openwiki writes into ./openwiki (older builds used ./wiki); commit whichever exists.
+          TARGET=""
+          for dir in openwiki wiki; do
+            [ -d "$dir" ] && TARGET="$dir" && break
+          done
+          if [ -z "$TARGET" ]; then
+            echo "no wiki directory was produced; nothing to commit"
             exit 0
           fi
           git config user.name "openwiki-bot"
           git config user.email "openwiki-bot@users.noreply.github.com"
-          git add wiki
+          git add "$TARGET"
           if git diff --cached --quiet; then
             echo "wiki is already up to date"
             exit 0
           fi
           git commit -m "docs(wiki): refresh generated wiki"
-          # Push back to the branch the run started from. The token is provided by the
-          # platform; no third-party action is involved.
           BRANCH="${GITHUB_REF_NAME:-dev}"
           git push origin "HEAD:${BRANCH}"
 
@@ -163,6 +207,6 @@ jobs:
             echo "----- openwiki.log (tail) -----"
             tail -n 80 openwiki.log
           fi
-          echo "If the log shows an authentication error, the stored key is wrong or expired."
-          echo "If it shows a connection error, the runner cannot reach the model endpoint:"
-          echo "point OPENWIKI_BASE_URL at an internal gateway. See docs/openwiki.md."
+          echo "Auth error  -> the stored key is wrong/expired (store the BARE key, no 'Bearer ')."
+          echo "Conn error  -> the runner cannot reach the gateway; from the runner container"
+          echo "               'nc -z <host> 8326' must succeed. See docs/openwiki.md."

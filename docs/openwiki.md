@@ -16,90 +16,106 @@
 | 通常做法 | 这里怎么做 |
 |---|---|
 | `actions/checkout` | runner 已经把仓库放在 `$GITHUB_WORKSPACE`，直接 `cd` 过去 |
-| `actions/setup-node` | 用 runner 自带的 node，脚本里先检查版本是否 ≥ 22.22.0 |
-| `actions/cache` | 不缓存；openwiki 只装一次（约 2.3MB + 依赖） |
+| `actions/setup-node` | 用 runner 自带的 node，脚本里先断言 ≥ 22.22.0（openwiki 的 engines 要求） |
+| `actions/cache` | 不缓存；openwiki 每次装一次 |
 | `actions/upload-artifact` | 产物直接 `git commit` + `git push` 回仓库 |
 
-## 配置 key
+## 模型走内网网关，不接公网
 
-工作流需要仓库 Secret：**`OPENWIKI_API_KEY`**（必填）。
+网关参数是**实测确认**的（不是照文档猜）：
 
-可选 Secret：
+```
+Base URL : http://192.168.1.102:8326/v1      OpenAI 兼容
+模型      : deepseek-v4.1-flash
+```
 
-- `OPENWIKI_BASE_URL` —— 指向 OpenAI 兼容的内网网关（比如公司模型网关）。不填则用 openwiki 默认端点的模型。
-- `OPENWIKI_MODEL` —— 指定模型 id。
+`/v1/models` 与 `/v1/chat/completions` 均返回 HTTP 200 且模型真的回复。
 
-可选仓库变量：`NPM_REGISTRY` —— 内网 npm 镜像地址。设置后 `npm install -g openwiki` 走它；
-不设置则用 npm 默认源（内网可能装不上，这时要配）。
+### 环境变量名（这一节最容易踩坑）
 
-**GitHub**：Settings → Secrets and variables → Actions → New repository secret。
+openwiki **不认** `OPENWIKI_API_KEY` / `OPENWIKI_BASE_URL`。它实际读的是：
+
+| 变量 | 值 | 说明 |
+|---|---|---|
+| `OPENWIKI_PROVIDER` | `openai-compatible` | 选 OpenAI 兼容 provider |
+| `OPENAI_COMPATIBLE_BASE_URL` | `http://192.168.1.102:8326/v1` | 网关根 |
+| `OPENAI_COMPATIBLE_API_KEY` | 裸 key | 见下面的 Bearer 坑 |
+| `OPENWIKI_MODEL_ID` | `deepseek-v4.1-flash` | 模型 id |
+
+这几个名字是从 openwiki 的 `dist/config/constants.js` 里核出来的（`OPENWIKI_MODEL_ID_ENV_KEY`
+= `"OPENWIKI_MODEL_ID"` 等），不是猜的。
+
+### Bearer 前缀的坑
+
+团队 secret 里存的那个 key **自带 `Bearer ` 前缀**（存的是完整 `Bearer xxx`）。
+如果直接拼 `Authorization: Bearer ${key}`，会变成 `Bearer Bearer xxx` → 401。
+
+所以：**存 secret 时剥掉前缀只存裸 key**，workflow 里自己加 `Bearer`。
+工作流里还做了兜底（`${KEY#Bearer }` / 正则剥前缀），两种存法都不会挂。
+「检查模型配置」那步会打印 `key looks prefixed: yes/no`，一眼能看出存的是什么形态。
+
+## 配置 secret
+
+三个都要配（GitHub Secrets 与 Gitea Secrets 同名）：
+
+| 名字 | 值 |
+|---|---|
+| `OPENAI_COMPATIBLE_API_KEY` | 裸 key（无 `Bearer `） |
+| `OPENAI_COMPATIBLE_BASE_URL` | `http://192.168.1.102:8326/v1` |
+| `OPENWIKI_MODEL_ID` | `deepseek-v4.1-flash` |
+
+可选仓库变量 `NPM_REGISTRY`：设了就用它装 openwiki（内网镜像）。
+
+**GitHub**：Settings → Secrets and variables → Actions。
 **Gitea**：仓库 → 设置 → Actions → Secrets。
 
-没配 key 时工作流**不会失败**，而是打印一段说明并跳过（`configured=false`），
-避免每个 push 都红一次。
+缺任何一个时工作流**不会失败**，打印缺哪几个然后干净退出（`configured=false`）。
 
 ## 怎么触发
 
-- **手动**：Actions 页面选 `OpenWiki` → Run workflow。有三个输入：
-  - `mode`：`update`（默认，增量刷新）或 `init`（首次全量构建）
-  - `language`：输出语言（默认 `en`，可填 `zh`）
-  - `dry_run`：`true` 时只打印将要执行的命令，不调模型（用来确认参数，不花钱）
-- **定时**：每周一 19:00 UTC（周二 03:00 北京时间）自动 `update`。
+- **手动**：Actions 页面选 `OpenWiki` → Run workflow，三个输入：
+  - `mode`：`update`（默认，增量）或 `init`（首次全量）
+  - `language`：默认 `zh`
+  - `dry_run`：只验网关和打印命令，不生成（省时间，不烧模型）
+- **定时**：每周一 19:00 UTC（周二 03:00 北京时间）自动 `update`
 
-首次启用建议：先 `dry_run=true` 确认命令，再 `mode=init` 跑一次全量，之后交给定时任务。
+首次启用建议：先 `dry_run=true` 确认网关通，再 `mode=init` 跑一次全量，之后交给定时。
 
-## 产物
+## 工作流做的事
 
-openwiki 把生成的 wiki 写到仓库根的 `wiki/` 目录，工作流随后：
+1. 断言 node ≥ 22.22.0
+2. 检查三个 secret 是否齐全
+3. **实测网关**：发一次最小 chat completion（`/v1/chat/completions`）——
+   这一步能同时验证 key 和网络，比只看 `/v1/models` 有用（`/models` 不需要鉴权，
+   光看它会误判成"通了"）
+4. 装 `openwiki@0.9.0`
+5. `openwiki run --print --language <lang> --<mode>` 生成
+   （`--print` 是关键：openwiki 是 Ink 的 TUI，无 TTY 会崩 `Raw mode is not supported`）
+6. 有变化才 commit（无变化跳过），推回触发时的分支
 
-1. `git add wiki`
-2. 没有变化就跳过（不会产生空提交）
-3. 有变化就 `git commit -m "docs(wiki): refresh generated wiki"` 并推回**触发时的分支**
-   （`GITHUB_REF_NAME`，默认 `dev`）
+提交身份是 `openwiki-bot <openwiki-bot@users.noreply.github.com>`。
 
-提交身份是 `openwiki-bot <openwiki-bot@users.noreply.github.com>`，
-与人工提交区分得开。
+## 产物位置
 
-## 两个必须知道的前提
+openwiki 默认写到仓库根的 **`openwiki/`** 目录（旧版本用 `wiki/`）。
+工作流两个都认，取实际存在的那个。
 
-**1. 无 TTY 也能跑（已验证）**
+## 内网 runner 的网络前提（已实测）
 
-openwiki 是 Ink 写的交互式 TUI，直接在无 TTY 的管道里跑会崩（`Raw mode is not supported`）。
-但它支持非交互模式：`openwiki run --print ...` 在 `stdin` 非 TTY 时会走纯文本渲染路径。
-工作流里统一带 `--print`。
-
-本机实测（无 TTY、`CI=1`）：
+Gitea runner 跑在 NAS 的容器里（`gitea-runner-1`，网络 `gitea_default`，
+IP `172.22.0.2`）。**容器能直接访问网关**：
 
 ```
-$ npx --yes openwiki@0.9.0 run --init --print
-401 This API key has expired...
-How to fix
-Your provider rejected the credentials for this run.
-1. Re-enter your key: re-run openwiki --init, or edit ~/.openwiki/.env.
+$ docker exec gitea-runner-1 nc -z -w 5 192.168.1.102 8326
+192.168.1.102:8326 OPEN          ← runner 容器直连成功
 ```
 
-——它**真的走到了模型调用**，只是本机残留的 `~/.openwiki/.env` 里是过期 key 才 401。
-这说明参数链路是通的，剩下只取决于 key 和网络。
-
-**2. runner 必须能访问模型端点**
-
-这是真正的内网限制：openwiki 需要调用 LLM API。
-
-- 如果内网 runner **能出网**（或经代理出网）→ 配 `OPENWIKI_API_KEY` 即可，什么都不用改。
-- 如果内网 runner **不能出网** → 必须把 `OPENWIKI_BASE_URL` 指向一个内网可达的
-  OpenAI 兼容网关，并把 `OPENWIKI_MODEL` 设成该网关提供的模型 id。
-
-**这一项我无法替你验证**：本机没有内网 runner 的访问上下文，也没有可用的 key。
-如果跑起来报连接超时/ENOTFOUND，就是 runner 出不了网，按上面第二条配网关。
-
-## 与现有 workflow 的关系
-
-现有 8 个工作流（`test.yml`、`package.yml` 等）大量使用第三方 Action，**它们在内网 Gitea
-上跑不了**，只在 GitHub 上有效。本工作流是唯一一处刻意做到"零 Action"的，
-可以两边通用。如果以后要把其他工作流也内网化，照这个文件的写法改。
+所以 base URL 直接用 `192.168.1.102:8326` 即可，**不需要** `host.docker.internal`
+（那个地址在容器里解析不了，实测 `bad address`）也不需要 NAS 宿主 IP。
 
 ## 已知限制
 
-- openwiki 生成的 wiki 质量取决于模型能力，首次全量可能耗时较长（工作流超时设 45 分钟）。
-- 每次 `update` 都会读整个仓库，大仓库会慢；本仓库目前规模可接受。
-- 生成的 `wiki/` 会进入版本库，首次 `init` 后请人工过一遍再合，避免把噪声内容长期留在历史里。
+- 逐页生成，每页一次模型请求；首次 `init` 全量可能较久（工作流超时 45 分钟）。
+- 生成的 wiki 会进版本库，首次 `init` 后请人工过一遍再合。
+- openwiki 0.9.0 对 langchain 的 tool-call 格式有升级提示（`New LangChain packages are available...`），
+  是提示不是错误，不影响生成。
