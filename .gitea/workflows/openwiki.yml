@@ -94,7 +94,7 @@ jobs:
         if: steps.model.outputs.configured == 'true'
         shell: bash
         env:
-          npm_config_registry: ${{ vars.NPM_REGISTRY }}
+          npm_config_registry: ${{ vars.NPM_REGISTRY || 'https://registry.npmmirror.com' }}
         run: node scripts/openwiki-run.mjs install
 
       - name: Generate the wiki
