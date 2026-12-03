@@ -1,22 +1,24 @@
 # Generates and refreshes the repository wiki with openwiki (langchain-ai).
 #
-# Deliberately uses NO third-party actions: this file is mirrored to .gitea/workflows
-# so the internal Gitea runner can run it too, and that network cannot fetch
-# actions/checkout, actions/setup-node, actions/cache or actions/upload-artifact.
-# Everything is done with the runner's own shell, git and node.
+# No third-party actions: the internal Gitea runner cannot fetch actions/checkout,
+# actions/setup-node, actions/cache or actions/upload-artifact, so every step is a
+# plain command against the runner's own workspace, git and node.
+#
+# All step logic lives in scripts/openwiki-run.mjs rather than inline shell, because
+# the Windows host runner's `bash` in PATH may be a WSL interpreter. The script picks
+# npm/git invocation per platform, so the same file works on Linux and on Windows.
 #
 # Model access goes through the internal OpenAI-compatible gateway, not a public
-# endpoint. openwiki reads process.env at startup, and the names below are the ones
-# it actually reads (verified against its dist/config/constants.js) — note there is
-# no OPENWIKI_API_KEY/OPENWIKI_BASE_URL; the provider is selected with
-# OPENWIKI_PROVIDER=openai-compatible and the endpoint/credential use the
-# OPENAI_COMPATIBLE_* names.
+# endpoint. The variable names below are the ones openwiki actually reads (verified
+# against its dist/config/constants.js): there is no OPENWIKI_API_KEY/BASE_URL; the
+# provider is selected with OPENWIKI_PROVIDER=openai-compatible and the endpoint and
+# credential use the OPENAI_COMPATIBLE_* names.
 #
-# Required repository secrets:
+# Required repository secrets (Gitea and GitHub, same names):
 #   OPENAI_COMPATIBLE_API_KEY   bare key, WITHOUT a leading "Bearer "
-#   OPENAI_COMPATIBLE_BASE_URL  the gateway root, e.g. http://192.168.1.102:8326/v1
+#   OPENAI_COMPATIBLE_BASE_URL  gateway root, e.g. http://192.168.1.102:8326/v1
 #   OPENWIKI_MODEL_ID           e.g. deepseek-v4.1-flash
-# Without a key the job prints what is missing and exits cleanly.
+# Without them the job prints what is missing and exits cleanly.
 name: OpenWiki
 
 on:
@@ -52,161 +54,51 @@ concurrency:
 jobs:
   wiki:
     name: Generate wiki
-    runs-on: ubuntu-24.04
+    # windows-latest: this repository's internal Gitea runner is a Windows host runner.
+    # The step logic is a Node script, so the same job also runs on a Linux runner.
+    runs-on: windows-latest
     timeout-minutes: 45
     steps:
       # No actions/checkout: the runner already has the repository in its workspace.
       - name: Confirm the workspace and toolchain
-        shell: bash
-        run: |
-          set -eu
-          : "${GITHUB_WORKSPACE:?GITHUB_WORKSPACE is required}"
-          cd "$GITHUB_WORKSPACE"
-          echo "workspace: $(pwd)"
-          echo "ref: ${GITHUB_REF:-unknown}"
-          node -v
-          npm -v
-          git --version
-          node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (a<22||(a===22&&b<22)) { console.error(`openwiki needs node >= 22.22.0, runner has ${process.versions.node}`); process.exit(1) }'
-
-      - name: Check the model configuration
         id: model
-        shell: bash
         env:
           OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
           OPENAI_COMPATIBLE_BASE_URL: ${{ secrets.OPENAI_COMPATIBLE_BASE_URL }}
           OPENWIKI_MODEL_ID: ${{ secrets.OPENWIKI_MODEL_ID }}
-        run: |
-          set -eu
-          missing=""
-          [ -n "${OPENAI_COMPATIBLE_API_KEY:-}" ] || missing="$missing OPENAI_COMPATIBLE_API_KEY"
-          [ -n "${OPENAI_COMPATIBLE_BASE_URL:-}" ] || missing="$missing OPENAI_COMPATIBLE_BASE_URL"
-          [ -n "${OPENWIKI_MODEL_ID:-}" ] || missing="$missing OPENWIKI_MODEL_ID"
-          if [ -n "$missing" ]; then
-            echo "Missing repository secret(s):$missing"
-            echo "Add them in Settings -> Secrets, then re-run. See docs/openwiki.md."
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "gateway: ${OPENAI_COMPATIBLE_BASE_URL}  model: ${OPENWIKI_MODEL_ID}"
-          # The stored key may or may not carry a "Bearer " prefix; the workflow always
-          # sends a bare key and adds the header itself, so strip one if present.
-          echo "key looks prefixed: $(case "${OPENAI_COMPATIBLE_API_KEY}" in Bearer*) echo yes;; *) echo no;; esac)"
-          echo "configured=true" >> "$GITHUB_OUTPUT"
+        run: node scripts/openwiki-run.mjs check
 
       - name: Verify the gateway answers
         if: steps.model.outputs.configured == 'true'
-        shell: bash
         env:
           OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
           OPENAI_COMPATIBLE_BASE_URL: ${{ secrets.OPENAI_COMPATIBLE_BASE_URL }}
           OPENWIKI_MODEL_ID: ${{ secrets.OPENWIKI_MODEL_ID }}
-        run: |
-          set -eu
-          KEY="${OPENAI_COMPATIBLE_API_KEY#Bearer }"
-          # A plain chat completion proves credential + reachability before the long
-          # generation run; the models list alone does not require a key.
-          node -e '
-            const key = process.env.OPENAI_COMPATIBLE_API_KEY.replace(/^Bearer\s+/i, "").trim();
-            const base = process.env.OPENAI_COMPATIBLE_BASE_URL.replace(/\/$/, "");
-            const model = process.env.OPENWIKI_MODEL_ID;
-            const url = `${base}/chat/completions`;
-            fetch(url, {
-              method: "POST",
-              headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
-              body: JSON.stringify({ model, messages: [{ role: "user", content: "reply with ok" }], max_tokens: 8, stream: false }),
-              signal: AbortSignal.timeout(30000),
-            }).then(async r => {
-              const body = await r.text();
-              if (!r.ok) { console.error(`gateway refused: HTTP ${r.status} ${body.slice(0, 300)}`); process.exit(1) }
-              console.log(`gateway ok: HTTP ${r.status}`);
-            }).catch(e => { console.error(`gateway unreachable: ${e.code ?? e.name}: ${e.message}`); process.exit(1) });
-          '
+        run: node scripts/openwiki-run.mjs verify
 
       - name: Install openwiki
         if: steps.model.outputs.configured == 'true'
-        shell: bash
         env:
           npm_config_registry: ${{ vars.NPM_REGISTRY }}
-        run: |
-          set -eu
-          cd "$GITHUB_WORKSPACE"
-          npm install --global --no-audit --no-fund openwiki@0.9.0
-          command -v openwiki && echo "openwiki installed"
+        run: node scripts/openwiki-run.mjs install
 
       - name: Generate the wiki
         if: steps.model.outputs.configured == 'true'
-        shell: bash
         env:
-          OPENWIKI_PROVIDER: openai-compatible
           OPENAI_COMPATIBLE_API_KEY: ${{ secrets.OPENAI_COMPATIBLE_API_KEY }}
           OPENAI_COMPATIBLE_BASE_URL: ${{ secrets.OPENAI_COMPATIBLE_BASE_URL }}
           OPENWIKI_MODEL_ID: ${{ secrets.OPENWIKI_MODEL_ID }}
-          CI: '1'
-          OPENWIKI_TELEMETRY_DISABLED: '1'
           INPUT_MODE: ${{ github.event.inputs.mode }}
           INPUT_LANGUAGE: ${{ github.event.inputs.language }}
           INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
-        run: |
-          set -eu
-          cd "$GITHUB_WORKSPACE"
-          MODE="${INPUT_MODE:-update}"
-          LANG_TAG="${INPUT_LANGUAGE:-zh}"
-          if [ "${INPUT_DRY_RUN:-false}" = "true" ]; then
-            echo "dry_run: the gateway check above already proved credential and reachability;"
-            echo "would run: openwiki run --print --language ${LANG_TAG} --${MODE}"
-            exit 0
-          fi
-          # openwiki renders an Ink TUI on a terminal and a framed plain-text report when
-          # stdin is not a TTY, so --print is what makes this work headless.
-          echo "running: openwiki run --print --language ${LANG_TAG} --${MODE}"
-          set +e
-          openwiki run --print --language "${LANG_TAG}" "--${MODE}" 2>&1 | tee openwiki.log
-          STATUS=${PIPESTATUS[0]}
-          set -e
-          echo "openwiki exit: $STATUS"
-          # openwiki writes into ./openwiki by default; report what it produced either way.
-          for dir in openwiki wiki; do
-            [ -d "$dir" ] && echo "$dir: $(find "$dir" -name '*.md' | wc -l) markdown file(s)"
-          done
-          exit "$STATUS"
+        run: node scripts/openwiki-run.mjs generate
 
       - name: Commit the generated wiki
         if: steps.model.outputs.configured == 'true' && success()
-        shell: bash
-        run: |
-          set -eu
-          cd "$GITHUB_WORKSPACE"
-          # openwiki writes into ./openwiki (older builds used ./wiki); commit whichever exists.
-          TARGET=""
-          for dir in openwiki wiki; do
-            [ -d "$dir" ] && TARGET="$dir" && break
-          done
-          if [ -z "$TARGET" ]; then
-            echo "no wiki directory was produced; nothing to commit"
-            exit 0
-          fi
-          git config user.name "openwiki-bot"
-          git config user.email "openwiki-bot@users.noreply.github.com"
-          git add "$TARGET"
-          if git diff --cached --quiet; then
-            echo "wiki is already up to date"
-            exit 0
-          fi
-          git commit -m "docs(wiki): refresh generated wiki"
-          BRANCH="${GITHUB_REF_NAME:-dev}"
-          git push origin "HEAD:${BRANCH}"
+        run: node scripts/openwiki-run.mjs commit
 
       - name: Report failure details
         if: failure()
-        shell: bash
-        run: |
-          set -eu
-          cd "$GITHUB_WORKSPACE"
-          if [ -f openwiki.log ]; then
-            echo "----- openwiki.log (tail) -----"
-            tail -n 80 openwiki.log
-          fi
-          echo "Auth error  -> the stored key is wrong/expired (store the BARE key, no 'Bearer ')."
-          echo "Conn error  -> the runner cannot reach the gateway; from the runner container"
-          echo "               'nc -z <host> 8326' must succeed. See docs/openwiki.md."
+        env:
+          OPENAI_COMPATIBLE_BASE_URL: ${{ secrets.OPENAI_COMPATIBLE_BASE_URL }}
+        run: node scripts/openwiki-run.mjs report
