@@ -82,15 +82,26 @@ async function main() {
   if (step === 'verify') { await verifyGateway(); return }
 
   if (step === 'install') {
-    // Install into a throwaway prefix outside the checkout: this repository has no
-    // root package.json, and a local install would create one and dirty the tree.
-    const prefix = join(process.env.RUNNER_TEMP ?? process.env.TEMP ?? workspace, 'openwiki-cli')
-    mkdirSync(prefix, { recursive: true })
-    const result = run('npm', ['install', '--no-audit', '--no-fund', '--prefix', prefix, 'openwiki@0.9.0'])
-    if (result.status !== 0) fail(`npm install failed with ${String(result.status)}`)
+    // Install into a prefix outside the checkout: this repository has no root
+    // package.json, and a local install would create one and dirty the tree.
+    // The NAS runner mounts a persistent cache at /openwiki-cache (runner config
+    // valid_volumes), so the CLI is installed once and reused on every run;
+    // elsewhere fall back to a throwaway RUNNER_TEMP prefix.
+    const persist = process.env.OPENWIKI_PERSIST_HOME ?? ''
+    const prefix = (persist && existsSync(persist))
+      ? join(persist, 'cli')
+      : join(process.env.RUNNER_TEMP ?? process.env.TEMP ?? workspace, 'openwiki-cli')
     const bin = process.platform === 'win32'
       ? join(prefix, 'node_modules', '.bin', 'openwiki.cmd')
       : join(prefix, 'node_modules', '.bin', 'openwiki')
+    mkdirSync(prefix, { recursive: true })
+    if (existsSync(bin)) {
+      console.log(`openwiki already installed at ${bin}, skipping npm install`)
+      return
+    }
+    console.log(`installing openwiki into ${prefix}`)
+    const result = run('npm', ['install', '--no-audit', '--no-fund', '--prefix', prefix, 'openwiki@0.9.0'])
+    if (result.status !== 0) fail(`npm install failed with ${String(result.status)}`)
     if (!existsSync(bin)) fail(`openwiki binary not found at ${bin}`)
     console.log(`openwiki installed: ${bin}`)
     return
@@ -112,7 +123,10 @@ async function main() {
       OPENWIKI_TELEMETRY_DISABLED: '1',
       CI: '1',
     }
-    const prefix = join(process.env.RUNNER_TEMP ?? process.env.TEMP ?? workspace, 'openwiki-cli')
+    const persist = process.env.OPENWIKI_PERSIST_HOME ?? ''
+    const prefix = (persist && existsSync(persist))
+      ? join(persist, 'cli')
+      : join(process.env.RUNNER_TEMP ?? process.env.TEMP ?? workspace, 'openwiki-cli')
     const bin = process.platform === 'win32'
       ? join(prefix, 'node_modules', '.bin', 'openwiki.cmd')
       : join(prefix, 'node_modules', '.bin', 'openwiki')
