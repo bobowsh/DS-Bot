@@ -12,6 +12,7 @@ import { HANDOFF_ACK, HISTORY_TIMEOUT_MS, isSilentTurnText, SOURCE_KIND } from '
 import { within } from './folders.js'
 import { PREVIEW_EDGE, previewImage } from './preview.js'
 import { addressOf } from './session-follow.js'
+import { serviceOf } from './services.js'
 import { presentedFileName, presentedFiles, relayRange, stripRelayPrefix } from '../shared/group-replies.js'
 import { textOf } from './text.js'
 import { hourKeys } from './usage.js'
@@ -589,9 +590,9 @@ export function install(rt) {
     ])]
     // Check live and retained session inboxes first so queued images render previews
     // before the agent claims them into the paged transcript.
-    const liveAgents = ctx.get?.('agents') ?? ctx.agents
-    const projections = ctx.get?.('sessionProjections') ?? ctx.sessionProjections
-    const liveSessions = ctx.get?.('sessions') ?? ctx.sessions
+    const liveAgents = serviceOf(ctx, 'agents')
+    const projections = serviceOf(ctx, 'sessionProjections')
+    const liveSessions = serviceOf(ctx, 'sessions')
     for (const targetId of sessions) {
       const liveAgent = liveAgents?.get?.(targetId)
       const queuedMsgs = liveAgent
