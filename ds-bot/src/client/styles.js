@@ -1738,6 +1738,7 @@ export const CONVERSATION_CSS = `
 .bt-tool-mark[data-failed]{background:var(--bt-danger)}
 @keyframes bt-mark-pulse{50%{opacity:.35}}
 .bt-process-tool-result{margin:6px 0 0;font-family:var(--bt-mono,monospace);font-size:12px;line-height:18px;color:var(--bt-ink-2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
+.bt-process-tool-full{margin:0;font-family:var(--bt-mono,monospace);font-size:12px;line-height:18px;color:var(--bt-ink-2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
 .bt-think{font-size:13px;line-height:18px;color:var(--bt-ink-2);margin:2px 0 4px;max-width:calc(var(--bt-msg-w) * 100%)}
 body[data-bt-layout=flat] .bt-think{max-width:calc(var(--bt-flat-w) * 100%)}
 .bt-think summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:6px}

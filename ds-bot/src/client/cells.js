@@ -1078,6 +1078,15 @@ export function RelayTail({ sessionId, useRoster }) {
   return null
 }
 
+// 群聊轮次尾部的成员执行过程。群聊里用户直接发言时，轮次还没有 call id（要等开轮才生成），
+// GroupReplies 那条路径只认已有 call id 的 relay 单元格，实时轮次因此看不到成员在跑什么。
+// 这里按群取最新一轮的进程，让成员的工具调用在实时轮次里也能折叠展开；单聊不挂这个组件。
+export function GroupTurnProcess({ sessionId, useRoster, actions }) {
+  const isRoom = useRoster?.(roster => Boolean(roster?.roomsById?.[sessionId])) === true
+  if (!isRoom || actions?.roomProcess === undefined) return null
+  return h(GroupProcess, { roomId: sessionId, callId: undefined, done: false, actions })
+}
+
 // A pause longer than this splits the transcript with a time separator.
 const SEPARATOR_GAP_MS = 30 * 60 * 1000
 function nextTurnStart(turns, turn) {

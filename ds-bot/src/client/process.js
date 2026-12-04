@@ -1,10 +1,22 @@
 import { createElement as h, useEffect, useState } from 'react'
 import { MarkdownText, TextShimmer } from './dsh-primitives.js'
 import { t } from './i18n.js'
+import { failureText } from './turn-error.js'
 
-export function ProcessRow({ row, sessionId, actions }) {
+export function ProcessRow({ row, sessionId, actions, name }) {
   if (row.kind === 'text') return h('div', { className: 'bt-process-text' }, h(MarkdownText, { text: row.text, streaming: row.status === 'running', variant: 'compact' }))
-  if (row.kind === 'error') return h('div', { className: 'bt-event bt-event-error', role: 'status' }, t('Model request failed'), ' · ', row.text)
+  // A member's model call failed. The row carries the host's code; the same wording the
+  // Bot's own chat uses says what it means, so a group never shows a bare AUTH or 429.
+  // The group view has no provider list at hand, so the member's own name stands in it.
+  if (row.kind === 'error') {
+    const code = String(row.text ?? '').split(':')[0].trim()
+    const said = code === '' ? '' : failureText(code, { name: name ?? t('This Bot'), provider: name ?? t('The model service'), status: undefined })
+    const unknown = said === '' || said === t('This turn failed.')
+    return h('div', { className: 'bt-event bt-event-error', role: 'status' },
+      h('strong', null, t('Model request failed')),
+      ' · ',
+      unknown ? (row.text || t('This turn failed.')) : said)
+  }
   if (row.kind === 'retry') return h('div', { className: 'bt-process-text' }, t('Retrying model request'), row.text ? ` · ${row.text}` : '')
   const owner = { sessionId: row.sessionId ?? sessionId }
   if (!owner.sessionId) return null
@@ -29,19 +41,21 @@ function MemberProcess({ work, actions }) {
   return h('div', { className: 'bt-process-member', 'data-work-id': work.id },
     h('div', { className: 'bt-process-head' }, h('strong', null, work.name), running ? h(TextShimmer, { active: true }, t('Execution process')) : null),
     work.sessionId && !running ? actions.processTurn({ sessionId: work.sessionId, node, turnProcess: { hasContent: rows.length > 0, foldable: true, open, setOpen } }) : null,
-    running || open || reason !== 'completed' ? rows.map(row => h(ProcessRow, { key: row.key, row, sessionId: work.sessionId, actions })) : null)
+    running || open || reason !== 'completed' ? rows.map(row => h(ProcessRow, { key: row.key, row, sessionId: work.sessionId, actions, name: work.name })) : null)
 }
 
 export function GroupProcess({ roomId, callId, done, actions }) {
   const [state, setState] = useState({ works: [], error: false })
   useEffect(() => {
-    if (!callId || !actions.roomProcess) return undefined
+    // A live round has no call id yet; the host then answers with its newest round, so
+    // a member at work shows its process instead of nothing until the round settles.
+    if (!actions.roomProcess) return undefined
     let stopped = false
     let timer
     let settled = false
     const tick = async () => {
       try {
-        const works = await actions.roomProcess(roomId, callId)
+        const works = await actions.roomProcess(roomId, callId ?? '')
         if (stopped) return
         setState({ works, error: false })
         settled = done && works.every(work => !['queued', 'running'].includes(work.status))

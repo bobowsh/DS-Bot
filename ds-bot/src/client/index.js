@@ -31,7 +31,7 @@ import { HandoffDock, HANDOFF_CSS } from './handoff-card.js'
 import { WorkPauseDock } from './work-pause-card.js'
 import { AppAccessDock, ComputerHandoffDock, ComputerIndicator, COMPUTER_CSS } from './computer.js'
 import { installHeaderNavigation } from './header-navigation.js'
-import { AssistantCell, TriggerCell, TurnProcessCell, Nothing, CellEmpty, TurnTailCell, ToolCell, RelayTail } from './cells.js'
+import { AssistantCell, TriggerCell, TurnProcessCell, Nothing, CellEmpty, TurnTailCell, ToolCell, RelayTail, GroupTurnProcess } from './cells.js'
 import { SaveFileAction } from './file-save.js'
 import { fileMentionSource } from './mention-source.js'
 import { Overlays } from './overlays.js'
@@ -1753,6 +1753,8 @@ export function apply(ctx) {
     // DSH's own turn tail stays, so what other plugins add there shows, such as the
     // cards of the files a turn delivered; its copy and branch row is hidden.
     () => shadow('conversation.chat.turnTail', { id: 'bot-relay-tail', order: 900, priority: BOT_PRIORITY, inject: face }, RelayTail),
+    // 群聊实时轮次里成员的执行过程（用户直接发言时轮次还没有 call id，relay 那条路径画不到）。
+    () => shadow('conversation.chat.turnTail', { id: 'bot-group-turn-process', order: 895, priority: BOT_PRIORITY, inject: face }, GroupTurnProcess),
     () => shadow('conversation.chat.turnTail', { id: 'bot-turn-separators', order: 1000, inject: face }, TurnTailCell),
     // A side question is not a transcript row. After its snapshot turn closes it
     // sits on that turn's tail, ahead of the time separator.

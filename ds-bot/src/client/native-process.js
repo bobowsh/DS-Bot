@@ -69,9 +69,10 @@ export function nativeProcess(ctx) {
   }
   return {
     // A tool call: the host keeps its tool rows inside the transcript, so the team
-    // draws the call, its arguments and its result itself.
+    // draws the call, its arguments and its result itself. The transcript block keeps
+    // the arguments on its inner `call` (text.js toolArgs reads them the same way).
     tool: (call, owner, fold = {}) => h(ProcessTool, {
-      call: { name: call?.name, callId: call?.callId, argsRaw: call?.argsRaw ?? call?.arguments ?? '' },
+      call: { name: call?.name ?? call?.call?.name, callId: call?.callId, argsRaw: call?.argsRaw ?? call?.call?.argsRaw ?? call?.arguments ?? '' },
       result: call?.result ?? (call?.content ?? []).map(block => block.text ?? '').join('\n'),
       failed: call?.isError === true,
       running: fold.running,
