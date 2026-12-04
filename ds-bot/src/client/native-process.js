@@ -70,10 +70,12 @@ export function nativeProcess(ctx) {
   return {
     // A tool call: the host keeps its tool rows inside the transcript, so the team
     // draws the call, its arguments and its result itself.
-    tool: (call, owner) => h(ProcessTool, {
-      call: { name: call?.name, argsRaw: call?.argsRaw ?? call?.arguments ?? '' },
+    tool: (call, owner, fold = {}) => h(ProcessTool, {
+      call: { name: call?.name, callId: call?.callId, argsRaw: call?.argsRaw ?? call?.arguments ?? '' },
       result: call?.result ?? (call?.content ?? []).map(block => block.text ?? '').join('\n'),
       failed: call?.isError === true,
+      running: fold.running,
+      viewKey: fold.viewKey ?? (owner?.sessionId && call?.callId ? `${owner.sessionId}:tool:${call.callId}` : undefined),
       ...owner,
     }),
     reasoning: (text, running, owner) => render('assistant-step', {

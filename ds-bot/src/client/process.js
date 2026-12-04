@@ -12,7 +12,7 @@ export function ProcessRow({ row, sessionId, actions }) {
   const call = { callId: row.callId ?? row.key, name: row.name, argsRaw: row.arguments ?? '', phase: 'start', time: row.time, subCalls: [] }
   const settled = row.status !== 'running' && row.status !== 'queued'
   const block = settled ? { kind: 'tool-result', callId: call.callId, call, callTime: row.time, time: row.ended, meta: row.meta, content: row.content ?? [{ type: 'text', text: row.result ?? '' }], isError: row.status === 'failed', error: row.status === 'interrupted' ? { code: 'interrupted' } : row.error, subCalls: [] } : call
-  return actions.processTool(block, owner)
+  return actions.processTool(block, owner, { running: !settled, failed: row.status === 'failed', viewKey: `${owner.sessionId}:${row.key}` })
 }
 
 function MemberProcess({ work, actions }) {

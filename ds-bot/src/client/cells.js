@@ -1730,6 +1730,6 @@ export function ToolCell({ node, sessionId, openFile, useRoster, useUi, useWork,
   if (drawn.length === 0 && other.length === 0) return h(CellEmpty)
   const env = { sessionId, roster, actions, useRoster, useUi, useWork, findBot, heldCards, openFile, hooks: { useBrowserHolds, useBrowserTabs, useBrowserPages, useComputer } }
   return h(Fragment, null,
-    other.map((call, index) => h(Fragment, { key: `native-${call.callId ?? index}` }, actions.processTool(call, { sessionId }))),
+    other.map((call, index) => h(Fragment, { key: `native-${call.callId ?? index}` }, actions.processTool(call, { sessionId }, { failed: call.isError === true }))),
     drawn.map((call, index) => h(Fragment, { key: call.callId ?? index }, renderCall(call, env))))
 }

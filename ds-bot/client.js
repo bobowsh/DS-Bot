@@ -27587,6 +27587,13 @@ var CONVERSATION_CSS = `
 .bt-process-tool[data-failed]{border-color:var(--bt-ink-3)}
 .bt-process-tool-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--bt-ink)}
 .bt-process-tool-args{font-family:var(--bt-mono,monospace);font-size:12px;color:var(--bt-ink-2);overflow-wrap:anywhere}
+.bt-process-tool summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px}
+.bt-process-tool summary::-webkit-details-marker{display:none}
+.bt-process-tool-body{margin-top:8px;padding-top:6px;border-top:1px solid var(--bt-line-2)}
+.bt-tool-mark{flex:none;width:10px;height:10px;border-radius:50%;background:var(--bt-ink-3)}
+.bt-tool-mark[data-running]{background:var(--bt-accent);animation:bt-mark-pulse 1.2s ease-in-out infinite}
+.bt-tool-mark[data-failed]{background:var(--bt-danger)}
+@keyframes bt-mark-pulse{50%{opacity:.35}}
 .bt-process-tool-result{margin:6px 0 0;font-family:var(--bt-mono,monospace);font-size:12px;line-height:18px;color:var(--bt-ink-2);white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto}
 .bt-think{font-size:13px;line-height:18px;color:var(--bt-ink-2);margin:2px 0 4px;max-width:calc(var(--bt-msg-w) * 100%)}
 body[data-bt-layout=flat] .bt-think{max-width:calc(var(--bt-flat-w) * 100%)}
@@ -33180,7 +33187,7 @@ function ProcessRow({ row, sessionId, actions }) {
   const call2 = { callId: row.callId ?? row.key, name: row.name, argsRaw: row.arguments ?? "", phase: "start", time: row.time, subCalls: [] };
   const settled = row.status !== "running" && row.status !== "queued";
   const block = settled ? { kind: "tool-result", callId: call2.callId, call: call2, callTime: row.time, time: row.ended, meta: row.meta, content: row.content ?? [{ type: "text", text: row.result ?? "" }], isError: row.status === "failed", error: row.status === "interrupted" ? { code: "interrupted" } : row.error, subCalls: [] } : call2;
-  return actions.processTool(block, owner);
+  return actions.processTool(block, owner, { running: !settled, failed: row.status === "failed", viewKey: `${owner.sessionId}:${row.key}` });
 }
 function MemberProcess({ work, actions }) {
   const [open, setOpen] = (0, import_react10.useState)(true);
@@ -47552,7 +47559,7 @@ function ToolCell({ node, sessionId, openFile, useRoster, useUi, useWork, useHel
   return (0, import_react41.createElement)(
     import_react41.Fragment,
     null,
-    other.map((call2, index) => (0, import_react41.createElement)(import_react41.Fragment, { key: `native-${call2.callId ?? index}` }, actions.processTool(call2, { sessionId }))),
+    other.map((call2, index) => (0, import_react41.createElement)(import_react41.Fragment, { key: `native-${call2.callId ?? index}` }, actions.processTool(call2, { sessionId }, { failed: call2.isError === true }))),
     drawn.map((call2, index) => (0, import_react41.createElement)(import_react41.Fragment, { key: call2.callId ?? index }, renderCall(call2, env)))
   );
 }
@@ -75934,24 +75941,48 @@ function noticeApprovals({ work, roster, shownSession, openSession, since = Date
 
 // src/client/process-tool.js
 var import_react102 = require("react");
-var short = (text, limit = 600) => {
-  const value = String(text ?? "");
+var MAX_TOOL_VIEWS = 200;
+var toolViews = /* @__PURE__ */ new Map();
+var summaryText2 = (text, limit = 120) => {
+  const value = String(text ?? "").replace(/\s+/g, " ").trim();
   return value.length > limit ? `${value.slice(0, limit)}…` : value;
 };
-function ProcessTool({ call: call2, result, failed }) {
+var StatusMark = ({ running, failed }) => (0, import_react102.createElement)("span", {
+  className: "bt-tool-mark",
+  "data-running": running ? "" : void 0,
+  "data-failed": failed ? "" : void 0,
+  "aria-hidden": true
+});
+function ProcessTool({ call: call2, result, failed, running, viewKey }) {
   const name = call2?.name ?? t("Tool call");
   const args = call2?.argsRaw ?? "";
   const body = result ?? "";
+  const key = viewKey ?? call2?.callId;
+  const [open, setOpen] = (0, import_react102.useState)(() => (key !== void 0 ? lruGet(toolViews, key)?.open : void 0) ?? false);
+  const remember = (next) => {
+    if (key !== void 0) lruSet(toolViews, key, { open: next }, MAX_TOOL_VIEWS);
+  };
+  const toggle = (event) => {
+    remember(event.currentTarget.open);
+    setOpen(event.currentTarget.open);
+  };
   return (0, import_react102.createElement)(
-    "div",
-    { className: "bt-process-tool", "data-failed": failed ? "" : void 0 },
+    "details",
+    { className: "bt-process-tool", open, onToggle: toggle, "data-failed": failed ? "" : void 0, "data-running": running ? "" : void 0 },
+    (0, import_react102.createElement)(
+      "summary",
+      null,
+      (0, import_react102.createElement)(StatusMark, { running, failed }),
+      (0, import_react102.createElement)("strong", { className: "bt-process-tool-name" }, name),
+      args ? (0, import_react102.createElement)("code", { className: "bt-process-tool-args" }, summaryText2(args)) : null
+    ),
     (0, import_react102.createElement)(
       "div",
-      { className: "bt-process-tool-head" },
-      (0, import_react102.createElement)("strong", null, name),
-      args ? (0, import_react102.createElement)("code", { className: "bt-process-tool-args" }, short(args, 240)) : null
-    ),
-    body ? (0, import_react102.createElement)("pre", { className: "bt-process-tool-result" }, short(body)) : null
+      { className: "bt-process-tool-body" },
+      args ? (0, import_react102.createElement)("pre", { className: "bt-process-tool-full" }, String(args)) : null,
+      body ? (0, import_react102.createElement)("pre", { className: "bt-process-tool-result" }, String(body)) : null,
+      failed && !body ? (0, import_react102.createElement)("pre", { className: "bt-process-tool-result" }, t("Failed")) : null
+    )
   );
 }
 
@@ -76015,10 +76046,12 @@ function nativeProcess(ctx) {
   return {
     // A tool call: the host keeps its tool rows inside the transcript, so the team
     // draws the call, its arguments and its result itself.
-    tool: (call2, owner) => (0, import_react103.createElement)(ProcessTool, {
-      call: { name: call2?.name, argsRaw: call2?.argsRaw ?? call2?.arguments ?? "" },
+    tool: (call2, owner, fold = {}) => (0, import_react103.createElement)(ProcessTool, {
+      call: { name: call2?.name, callId: call2?.callId, argsRaw: call2?.argsRaw ?? call2?.arguments ?? "" },
       result: call2?.result ?? (call2?.content ?? []).map((block) => block.text ?? "").join("\n"),
       failed: call2?.isError === true,
+      running: fold.running,
+      viewKey: fold.viewKey ?? (owner?.sessionId && call2?.callId ? `${owner.sessionId}:tool:${call2.callId}` : void 0),
       ...owner
     }),
     reasoning: (text, running, owner) => render("assistant-step", {
