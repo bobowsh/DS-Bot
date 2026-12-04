@@ -10,6 +10,27 @@ import { lruGet, lruSet } from './memo.js'
 
 const MAX_TOOL_VIEWS = 200
 const toolViews = new Map()
+const STORE_KEY = 'bt-tool-views'
+
+// A reload throws the module away, so the folds a reader made would be lost with it.
+// sessionStorage keeps them for the tab (and survives a reload) without outliving it.
+const storage = () => {
+  try { return globalThis.sessionStorage ?? null } catch { return null }
+}
+const loadViews = () => {
+  const store = storage()
+  if (store === null) return
+  try {
+    const saved = JSON.parse(store.getItem(STORE_KEY) ?? '[]')
+    if (Array.isArray(saved)) for (const [key, value] of saved) toolViews.set(key, value)
+  } catch {}
+}
+const saveViews = () => {
+  const store = storage()
+  if (store === null) return
+  try { store.setItem(STORE_KEY, JSON.stringify([...toolViews].slice(-MAX_TOOL_VIEWS))) } catch {}
+}
+loadViews()
 
 // The collapsed summary needs a one-line argument excerpt; the full text stays in the
 // expanded body, so nothing is lost by the excerpt.
@@ -31,7 +52,11 @@ export function ProcessTool({ call, result, failed, running, viewKey }) {
   const body = result ?? ''
   const key = viewKey ?? call?.callId
   const [open, setOpen] = useState(() => (key !== undefined ? lruGet(toolViews, key)?.open : undefined) ?? false)
-  const remember = next => { if (key !== undefined) lruSet(toolViews, key, { open: next }, MAX_TOOL_VIEWS) }
+  const remember = next => {
+    if (key === undefined) return
+    lruSet(toolViews, key, { open: next }, MAX_TOOL_VIEWS)
+    saveViews()
+  }
   const toggle = event => { remember(event.currentTarget.open); setOpen(event.currentTarget.open) }
   return h('details', { className: 'bt-process-tool', open, onToggle: toggle, 'data-failed': failed ? '' : undefined, 'data-running': running ? '' : undefined },
     h('summary', null,

@@ -173,7 +173,10 @@ export function install(rt) {
     await rt.load()
     const room = rt.roomOf(roomId)
     if (!room) throw Object.assign(new Error('Group not found'), { code: 'bot/not-found' })
-    const works = (room.processes ?? []).filter(work => work.callId === callId)
+    // A live round has no call id yet (it is minted when the round starts), so an empty
+    // one reads the newest round: the member working right now still shows its process.
+    const all = room.processes ?? []
+    const works = callId ? all.filter(work => work.callId === callId) : all.filter(work => work.callId === all.at(-1)?.callId)
     return Promise.all(works.map(async (work) => {
       if (!hydrated.has(work.id)) {
         const rows = await replay(work)
