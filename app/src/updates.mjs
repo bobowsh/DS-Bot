@@ -320,8 +320,11 @@ export function watchReleases({ current, arch, fetch = globalThis.fetch, ask, op
  *   `check` runs the same check the timer does and does nothing while a check, a download or a
  *   ready install is on.
  */
-export function watchUpdates({ updater, beforeInstall, ask, feed, log = console, autoUpdate = true }) {
-  let auto = autoUpdate !== false
+export function watchUpdates({ updater, beforeInstall, ask, feed, log = console, autoUpdate = false }) {
+  // 用户 2026-11-10 拍板（方案 C）：只检查、不下载、不在退出时自动安装。上游默认
+  // autoUpdate=true 会让新版本在退出时把我们的定制包换掉（0.3.2 曾因此躺进 pending/）。
+  // 这里改为默认关闭；调用方仍可显式传 autoUpdate:true 打开。
+  let auto = autoUpdate === true
   let timer = null
   let activeCancel = null
   let activeDownload = null
