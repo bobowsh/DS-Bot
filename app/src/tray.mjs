@@ -258,7 +258,7 @@ export function createTray({ Tray, Menu, platform, osRelease, image, tooltip, op
       if (disposed) return
       disposed = true
       iconCache.clear()
-      try { tray.destroy() } catch (error) { log.warn(`DS Bot: the tray icon did not go away: ${error instanceof Error ? error.message : String(error)}`) }
+      try { tray.destroy() } catch (error) { log.warn(`LinkHarness: the tray icon did not go away: ${error instanceof Error ? error.message : String(error)}`) }
     },
   }
 }
