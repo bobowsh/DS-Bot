@@ -8,18 +8,6 @@ node_modules/
 /app/dist-next/
 /app/build/runtime/
 /app/build/runtime-cache/
-# The bundled skills repo is a repository of its own, made by scripts/skills-repo-git.mjs
-# (scripts/before-pack.mjs runs it for every build). Its git dir is build output; the skills
-# in it are the repository's own files.
-/app/resources/skills-repo/.git/
-# The data directory the installer ships: the plugins and the skills repository are made for
-# every build (scripts/bundled-plugin.mjs, scripts/skills-repo-git.mjs), and the skills
-# repository carries a git dir of its own.
-/app/build/data/
-# The packed form of that same tree, made beside it for the installer (scripts/bundled-plugin.mjs).
-/app/build/data.7z
-# Some tests use a relative appDir ("app-dir"); its build output is test scratch, not source.
-/app/app-dir/
 
 # A DeepSeek Harness checkout for the tests and the test bench.
 /deepseek-harness/
@@ -48,16 +36,3 @@ node_modules/
 
 # Bytecode from the record-browser-gif encoder's local media tests.
 __pycache__/
-
-# Scratch folders for throwaway scripts and logs: the repo's own work in progress,
-# never a deliverable. tools/gitgraph-patch writes its backups and its postinstall
-# log under tmp/gitgraph-patch/.
-tmp/
-app/tmp/
-
-# Test-run logs written at the repository root (a TAP dump, a failure listing). A redirected
-# `node --test > some-fail.txt` lands here, outside the folders above.
-/*-tap*.txt
-/*-fail.txt
-/ours-tap*.txt
-/final*tap*.txt

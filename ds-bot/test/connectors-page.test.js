@@ -263,6 +263,96 @@ test('a failed mail add shows the host message inside the form', async () => {
   assert.ok(String(collect(n => String(n.props?.className ?? '').includes('bt-mail-form'))[0]?.props?.className ?? '').includes('bt-mail-form'), 'form stays open')
 })
 
+test('a Gmail add says it is checking and maps a host failure code to a next step', async () => {
+  let reject = null
+  const actions = {
+    mailAccountAdd: () => new Promise((_, no) => { reject = no }),
+    mailAccountRemove: () => Promise.resolve(true),
+  }
+  props = { mail: { accounts: [] }, actions }
+  slots.length = 0
+  render()
+  click('Connect')
+  fill('Email address', addressAt('gmail.com'))
+  fill('App password', 'abcd efgh ijkl mnop')
+  click('Add')
+  await flush()
+  const status = collect(n => n.props?.role === 'status' && /Checking Gmail/.test(flatten(n).join('')))[0]
+  assert.ok(status, 'the click is acknowledged while the host verifies')
+  reject(Object.assign(new Error('Gmail verification timed out. Check your network or proxy can reach Gmail and try again.'), { code: 'bot/mail-gmail-timeout' }))
+  await flush()
+  assert.equal(collect(n => n.props?.role === 'status' && /Checking Gmail/.test(flatten(n).join(''))).length, 0)
+  assert.match(flatten(collect(n => n.props?.role === 'alert')[0]).join(''), /did not answer within 20 seconds.*network or proxy/)
+})
+
+test('copied Gmail diagnostics carry the failure code and no account details', async () => {
+  const copied = []
+  const writeText = clipboard.writeText
+  clipboard.writeText = (text) => { copied.push(text); return Promise.resolve() }
+  try {
+    const actions = {
+      mailAccountAdd: () => Promise.reject(Object.assign(new Error('Gmail refused the sign-in for someone'), { code: 'bot/mail-gmail-auth' })),
+      mailAccountRemove: () => Promise.resolve(true),
+    }
+    props = { mail: { accounts: [] }, actions }
+    slots.length = 0
+    render()
+    click('Connect')
+    fill('Email address', addressAt('gmail.com'))
+    fill('App password', 'secretapppassword')
+    click('Add')
+    await flush()
+    assert.match(flatten(collect(n => n.props?.role === 'alert')[0]).join(''), /app password/)
+    click('Copy diagnostics')
+    await flush()
+    assert.equal(copied.length, 1)
+    assert.match(copied[0], /Code: bot\/mail-gmail-auth/)
+    assert.match(copied[0], /Provider: gmail/)
+    assert.doesNotMatch(copied[0], /gmail\.com|secretapppassword|someone/)
+    assert.ok(collect(n => n.props?.className === 'bt-connector-copied-text').length > 0, 'the copy is confirmed')
+  } finally {
+    clipboard.writeText = writeText
+  }
+})
+
+for (const [code, step] of [['bot/mail-gmail-signin', /sign in to Google in your browser/i], ['bot/mail-gmail-tls', /secure connection.*proxy settings/]]) {
+  test(`a Gmail add failing with ${code} shows its own next step`, async () => {
+    const actions = {
+      mailAccountAdd: () => Promise.reject(Object.assign(new Error('host text'), { code })),
+      mailAccountRemove: () => Promise.resolve(true),
+    }
+    props = { mail: { accounts: [] }, actions }
+    slots.length = 0
+    render()
+    click('Connect')
+    fill('Email address', addressAt('gmail.com'))
+    fill('App password', 'pw')
+    click('Add')
+    await flush()
+    const alert = flatten(collect(n => n.props?.role === 'alert')[0]).join('')
+    assert.match(alert, step)
+    assert.doesNotMatch(alert, /app password/)
+    assert.equal(collect(n => n.type === 'button' && flatten(n).join('') === 'Copy diagnostics').length, 1)
+  })
+}
+
+test('a mail failure without a Gmail code offers no diagnostics copy', async () => {
+  const actions = {
+    mailAccountAdd: () => Promise.reject(Object.assign(new Error('Could not verify Gmail.'), { code: 'bot/refused' })),
+    mailAccountRemove: () => Promise.resolve(true),
+  }
+  props = { mail: { accounts: [] }, actions }
+  slots.length = 0
+  render()
+  click('Connect')
+  fill('Email address', addressAt('gmail.com'))
+  fill('App password', 'pw')
+  click('Add')
+  await flush()
+  assert.match(flatten(collect(n => n.props?.role === 'alert')[0]).join(''), /Could not verify Gmail\./)
+  assert.equal(collect(n => n.type === 'button' && flatten(n).join('') === 'Copy diagnostics').length, 0)
+})
+
 // Your own MCP servers: an address may sign in with OAuth, a command cannot.
 test('the add form offers OAuth only for an address and sends the flag', async () => {
   const adds = []
@@ -499,4 +589,106 @@ test('BotConnectors reflects mail.offFor and preserves other Bots when toggling 
   assert.equal(mailSwitch().props['aria-checked'], false)
   mailSwitch().props.onClick()
   assert.deepEqual(structuredClone(calls), [{ id: 'mail', patch: { offFor: ['b1'] } }])
+})
+
+test('ConnectorsPage disables ConnectorRow actions in detail and connected views when readOnly', () => {
+  const calls = []
+  const actions = {
+    connectorConnect: (id) => { calls.push(['connect', id]); return Promise.resolve() },
+    connectorDisconnect: (id) => { calls.push(['disconnect', id]); return Promise.resolve() },
+    connectorSet: (id, patch) => { calls.push(['set', id, patch]); return Promise.resolve() },
+  }
+  const github = {
+    id: 'github',
+    name: 'GitHub',
+    category: 'dev',
+    state: 'off',
+    auth: { kind: 'oauth', token: true, client: { id: 'cid' } },
+  }
+  const slack = {
+    id: 'slack',
+    name: 'Slack',
+    category: 'work',
+    state: 'ready',
+    readOnly: false,
+  }
+  slots.length = 0
+  renderPage({
+    roster: {
+      readOnly: 'Another window holds this team',
+      connectors: { connectors: [github, slack], mail: { accounts: [] } },
+    },
+    actions,
+  })
+  // Click GitHub tile to open its detail view (renders ConnectorRow).
+  const tileMain = collect(n => n.type === 'button' && n.props?.className === 'bt-app-main' && flatten(n).join('').includes('GitHub'))[0]
+  assert.ok(tileMain, 'GitHub tile opens detail')
+  tileMain.props.onClick()
+  const connectBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Connect')[0]
+  const tokenBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Use a token instead')[0]
+  assert.ok(connectBtn, 'detail Connect button rendered')
+  assert.equal(connectBtn.props.disabled, true, 'detail Connect button disabled in read-only mode')
+  assert.equal(tokenBtn?.props.disabled, true, 'Use a token instead disabled in read-only mode')
+  connectBtn.props.onClick?.()
+  tokenBtn?.props.onClick?.()
+  assert.deepEqual(calls, [], 'read-only detail actions never fire host calls')
+
+  // Direct ConnectorRow for a ready connector also disables Disconnect and Read-only switch.
+  slots.length = 0
+  active = () => expand(ConnectorRow({ connector: slack, actions, readOnly: true }))
+  rerender()
+  const disconnectBtn = collect(n => n.type === 'button' && flatten(n).join('') === 'Disconnect')[0]
+  const roSwitch = collect(n => n.props?.role === 'switch')[0]
+  assert.equal(disconnectBtn?.props.disabled, true, 'Disconnect disabled in read-only mode')
+  assert.equal(roSwitch?.props.disabled, true, 'Read-only switch disabled in read-only mode')
+})
+
+test('BotConnectors drawer shows MCP connectors disabled and off with a note for local CLI routes (#3087)', () => {
+  const calls = []
+  const actions = { connectorSet: (id, patch) => { calls.push({ id, patch }); return Promise.resolve() } }
+  const run = promise => promise
+  const connectors = {
+    connectors: [{ id: 'github', name: 'GitHub', state: 'ready', offFor: [] }],
+    mail: { accounts: [{ id: 'a1', address: 'me@example.com' }], offFor: [] },
+  }
+  const draw = (bot, data = connectors) => {
+    slots.length = 0
+    active = () => expand(BotConnectors({ bot, roster: { connectors: data }, actions, run }))
+    rerender()
+  }
+
+  // Local CLI route in DetailsDrawer (no Card): GitHub is off & disabled with a .bt-note; Mailbox stays on & interactive.
+  draw({ id: 'b1', model: 'local-codex-cli/default', engine: 'local-codex-cli' })
+  const switches = collect(node => node.props?.role === 'switch')
+  assert.deepEqual(
+    switches.map(node => [node.props['aria-label'], node.props['aria-checked'], node.props.disabled]),
+    [['Mailbox', true, false], ['GitHub', false, true]],
+  )
+  const note = collect(node => node.props?.className === 'bt-note')[0]
+  assert.equal(flatten(note).join(''), 'MCP connectors do not reach local agents. Local agents use their own integrations.')
+  switches[1].props.onClick()
+  assert.deepEqual(calls, [], 'clicking disabled MCP switch on a local CLI route does not call connectorSet')
+  switches[0].props.onClick()
+  assert.deepEqual(structuredClone(calls), [{ id: 'mail', patch: { offFor: ['b1'] } }])
+
+  // Custom ACP route without Mailbox still renders the note and disabled-off switch.
+  calls.length = 0
+  draw({ id: 'b2', model: 'local-acp-agent-1/default' }, { connectors: connectors.connectors, mail: { accounts: [] } })
+  const acpSwitches = collect(node => node.props?.role === 'switch')
+  assert.deepEqual(
+    acpSwitches.map(node => [node.props['aria-label'], node.props['aria-checked'], node.props.disabled]),
+    [['GitHub', false, true]],
+  )
+  assert.equal(collect(node => node.props?.className === 'bt-note').length, 1)
+
+  // Non-local model route (including explicit engine: 'dsh') keeps MCP switches interactive with no note.
+  draw({ id: 'b1', model: 'deepseek/deepseek-chat', engine: 'dsh' })
+  const dshSwitches = collect(node => node.props?.role === 'switch')
+  assert.deepEqual(
+    dshSwitches.map(node => [node.props['aria-label'], node.props['aria-checked'], node.props.disabled]),
+    [['GitHub', true, false], ['Mailbox', true, false]],
+  )
+  assert.equal(collect(node => node.props?.className === 'bt-note').length, 0)
+  dshSwitches[0].props.onClick()
+  assert.deepEqual(structuredClone(calls), [{ id: 'github', patch: { offFor: ['b1'] } }])
 })

@@ -16,7 +16,7 @@ export function createDeferredPrompt({ ask, shown, onYes, log = console }) {
   const prompt = async (version, meta) => {
     if (!shown()) {
       waiting = { version, meta }
-      log.info(`LinkHarness: the update ${version} waits for the window`)
+      log.info(`DS Bot: the update ${version} waits for the window`)
       return false
     }
     return meta === undefined ? ask(version) : ask(version, meta)
@@ -31,7 +31,7 @@ export function createDeferredPrompt({ ask, shown, onYes, log = console }) {
       const accepted = meta === undefined ? await ask(version) : await ask(version, meta)
       if (accepted) await (meta === undefined ? onYes?.(version) : onYes?.(version, meta))
     } catch (error) {
-      log.error(`LinkHarness: the update ${version} could not be asked: ${error instanceof Error ? error.message : String(error)}`)
+      log.error(`DS Bot: the update ${version} could not be asked: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
   const clear = () => { waiting = undefined }

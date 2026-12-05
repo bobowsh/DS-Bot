@@ -20,36 +20,19 @@ export const waitFor = async (check, what, timeout = 10_000) => {
 /**
  * Start the app on throwaway folders: the places are chosen already and the one-time notice
  * is answered, so that the app asks nothing. The Host answers when the test lets it.
- *
- * The data goes beside the program folder, the way a real install puts it: the saved places are
- * not read any more, so a folder written here would not decide where the app keeps its data.
- * Whether this is a first start is decided by the data folder being empty, so a test that wants
- * a later start asks for one and gets the folder a state.
- * @param {{ packaged?: boolean, saved?: object, acknowledged?: boolean, firstRun?: boolean, later?: boolean }} options
+ * @param {{ packaged?: boolean, saved?: object, acknowledged?: boolean, firstRun?: boolean }} options
  *   whether the app is a packaged one, with an updater; what else locations.json keeps beside the
  *   places; whether the tray notice was answered already; a first run keeps its places unchosen,
- *   so that it asks; a later start is an install that already ran, with a state in its data
+ *   so that it asks
  */
-export const startApp = async ({ packaged = true, saved = {}, acknowledged = true, firstRun = false, later = false } = {}) => {
-  // The places of a real install: the data in <root>\data, the team's files in <root>\workspace.
-  const home = join(paths.root, 'data')
-  const workspace = join(paths.root, 'workspace')
+export const startApp = async ({ packaged = true, saved = {}, acknowledged = true, firstRun = false } = {}) => {
+  const home = mkdtempSync(join(tmpdir(), 'ds-bot-main-home-'))
+  const workspace = join(home, 'workspace')
   mkdirSync(workspace, { recursive: true })
   mkdirSync(paths.userData, { recursive: true })
   if (!firstRun) writeFileSync(join(paths.userData, 'locations.json'), JSON.stringify({ dataDir: home, workspace, ...saved }))
   if (acknowledged) writeFileSync(join(paths.userData, 'tray-close-acknowledged'), '')
-  // A later start is told by the data folder: an install that already ran has a state in it.
-  if (later) {
-    mkdirSync(join(home, 'bot'), { recursive: true })
-    writeFileSync(join(home, 'bot', 'state.json'), JSON.stringify({ version: 1, bots: {}, rooms: {} }))
-  }
-  // The user's own DSH home is where the app looks for a team to offer. A test must not see the
-  // team on this machine, so the home points at an empty folder of the test's own.
-  process.env.DSH_HOME = join(paths.root, 'user-dsh')
-  mkdirSync(process.env.DSH_HOME, { recursive: true })
   hold()
-  // The flag comes before the app starts: a packaged install puts its data beside the program
-  // folder, and that is the place the app picks when it boots.
   // macOS asks GitHub Releases unless a feed is given, which a test must never fetch. Keep any
   // feed a test set itself, and answer with an empty release list otherwise.
   if (process.platform === 'darwin') process.env.DS_BOT_UPDATE_URL ??= 'data:application/json,%5B%5D'
@@ -61,7 +44,6 @@ export const startApp = async ({ packaged = true, saved = {}, acknowledged = tru
   // the newest GitHub release, which a test must never fetch. The faked electron-updater
   // answers for the AppImage, as it does on Windows.
   if (process.platform === 'linux') process.env.APPIMAGE ??= '/tmp/ds-bot.AppImage'
-  await import('../../src/main.mjs')
   return { home, workspace }
 }
 
@@ -130,9 +112,7 @@ export const messageBoxes = () => state.dialogs.filter(options => 'message' in o
  * @returns {Promise<{ home: string, workspace: string }>}
  */
 export const moveFromStart = async (to, { before = () => {}, picked = () => {} } = {}) => {
-  // A move starts from a later start: the place line it waits for is the one a later start shows
-  // when the drive has run down from the free space it had when the data went there.
-  const places = await startApp({ saved: { freeAtStart: Number.MAX_SAFE_INTEGER }, later: true })
+  const places = await startApp({ saved: { freeAtStart: Number.MAX_SAFE_INTEGER } })
   before(places)
   await waitFor(() => startState()?.place !== undefined, 'show the place line')
   state.openAnswer = { canceled: false, filePaths: [to] }

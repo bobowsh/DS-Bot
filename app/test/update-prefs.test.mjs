@@ -7,12 +7,14 @@ import { describe, test } from 'node:test'
 import { readAutoUpdate, writeAutoUpdate } from '../src/update-prefs.mjs'
 
 describe('update-prefs', () => {
-  test('defaults to true when missing or unreadable, and persists false/true atomically', (t) => {
+  test('defaults to false (this build is customized; users opt in), and persists false/true atomically', (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'ds-bot-update-prefs-'))
     t.after(() => rmSync(dir, { recursive: true, force: true }))
     const file = join(dir, 'nested', 'update-prefs.json')
 
-    assert.equal(readAutoUpdate(file), true)
+    // Our build rides on top of upstream DS Bot; a silent auto-update would replace
+    // it with the upstream release on quit, so an absent/corrupt preference stays off.
+    assert.equal(readAutoUpdate(file), false)
 
     writeAutoUpdate(file, false)
     assert.equal(readAutoUpdate(file), false)
@@ -23,6 +25,6 @@ describe('update-prefs', () => {
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { autoUpdate: true })
 
     writeFileSync(file, '{not json')
-    assert.equal(readAutoUpdate(file), true)
+    assert.equal(readAutoUpdate(file), false)
   })
 })

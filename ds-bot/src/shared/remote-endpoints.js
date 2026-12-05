@@ -13,7 +13,7 @@ export const TEAM_ENDPOINTS = new Set([
   'avatar-library', 'background-add', 'background-picture', 'bot-capability',
   'bot-move-to-background', 'bot-steer-queue', 'bot-stop-task', 'bot-task-read',
   'bot-task-send', 'browser-frame', 'browser-give-back', 'browser-stop',
-  'browser-takeover', 'branch', 'btw-delete', 'cancel-work', 'capability-approve',
+  'browser-takeover', 'btw-delete', 'cancel-work', 'capability-approve',
   'capability-delete', 'capability-save', 'changes-check', 'chat',
   'chatgpt', 'chatgpt-cancel', 'chatgpt-models', 'chatgpt-sign-out',
   'computer-app-answer', 'computer-stop', 'connector-add', 'connector-cancel', 'connector-client',
@@ -24,7 +24,7 @@ export const TEAM_ENDPOINTS = new Set([
   'diagnostics', 'diagnostics-clear', 'diagnostics-log', 'dismiss-question',
   'dismiss-view', 'dsh-update-install', 'duplicate-bot', 'earlier',
   'efforts', 'exchange', 'exchange-text', 'file-download',
-  'file-text', 'folder-list', 'folders', 'goal-control',
+  'file-text', 'folder-list', 'folder-mkdir', 'folders', 'goal-control',
   'goal-draft', 'group-relay-replies', 'group-rows', 'group-search',
   'hello', 'im-add', 'im-chat', 'im-login-start',
   'im-login-wait', 'im-pair', 'im-remove', 'im-retry',
@@ -37,7 +37,7 @@ export const TEAM_ENDPOINTS = new Set([
   'memory-layer', 'memory-move', 'memory-pin', 'memory-restore',
   'memory-tidy-undo', 'memory-view', 'models', 'new-part',
   'notices', 'presets', 'private-release', 'provider-add',
-  'provider-key', 'provider-models', 'provider-models-save', 'provider-remove',
+  'provider-detail', 'provider-key', 'provider-models', 'provider-remove', 'provider-save',
   'providers', 'push-register', 'push-unregister', 'remove-agent',
   'repo-stars', 'recover-session', 'resume', 'resume-room-pause', 'resume-work',
   'room-chat', 'room-progress', 'room-todo', 'run-stats',
@@ -49,7 +49,7 @@ export const TEAM_ENDPOINTS = new Set([
   'set-main', 'set-prefs', 'side-ask', 'side-cancel',
   'side-close', 'side-new', 'stage-file', 'stage-image',
   'state', 'stop-agent', 'stop-chat', 'stop-member-work',
-  'stop-room-work', 'task-cancel', 'task-note', 'team-workspace',
+  'stop-room-work', 'stop-subagent', 'task-cancel', 'task-note', 'team-workspace',
   'thinking', 'update-bot', 'update-check', 'update-install',
   'update-room', 'usage', 'usage-summary', 'view-reply',
 ])
@@ -71,6 +71,7 @@ export const COMPUTER_ONLY_ENDPOINTS = new Set([
   'release-notes-claim',
   // Enables the host's DSH schedule plugin via pluginManager; engine plugin changes stay on this computer.
   'schedule-enable',
+  'local-agent-quota',
 ])
 
 // The only computer-prefixed endpoints a paired phone may use. Every other computer-*

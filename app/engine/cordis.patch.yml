@@ -1,8 +1,8 @@
 # The engine layer of the desktop app's profile, over dsh-base and under
 # ds-bot. It adds the loopback transport for ds-bot's channel, the host
-# services ds-bot uses, and the agent preset that Bot Sessions run on. The
-# window's page comes from DSH Web's front end (@deepseek-ai/dsh-web-app),
-# which owns the fallback seat; this layer only adds what that bundle lacks.
+# services ds-bot uses, the static dist server for DS Bot's own frontend
+# (../ui/dist), and the agent preset that Bot Sessions run on. It has no DSH
+# Web front-end rows: the window talks only to ds-bot's channel.
 #
 # The host rows follow @deepseek-ai/dsh-web-app's bundle patch (MIT; see NOTICE).
 # When the app moves to another DSH version, compare this file and
@@ -21,11 +21,25 @@
     openAt: never
 
 - insert:
-    # The webserver and the connection row come from DSH Web's bundle: the shell
-    # passes the port it chose on the command line (`--port`), and the
-    # `web-startup` row turns it into the webserver's bind port.
-    #
-    # This package's own plugin (index.js): the engine's host layer.
+    # Loopback HTTP transport for the desktop window and ds-bot's /api/bot
+    # channel. Binds the sticky port chosen by the Electron shell (DS_BOT_PORT)
+    # or an OS-assigned port when unset.
+    - id: webserver
+      name: '@deepseek-ai/dsh-host-webserver'
+      config:
+        host: 127.0.0.1
+        port: !!js "Number(process.env.DS_BOT_PORT) || 0"
+        compression: gzip
+        compressionLevel: 1
+        compressionThresholdBytes: 1024
+
+    - id: connection
+      name: '@deepseek-ai/dsh-client-connection'
+      config:
+        trustedHosts: []
+
+    # This package's own plugin (index.js): launch-token exchange and static
+    # asset server for DS Bot's built frontend (app/ui/dist).
     - id: engine-index
       name: dsbot-engine
 

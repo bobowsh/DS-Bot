@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, sep } from 'node:path'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
@@ -1024,58 +1024,163 @@ test('a failed HTTP MCP mount does not show the encoded secret from its URL', as
   assert.equal(status.error, 'Connection failed: fetch https://mcp.exa.test/mcp?apiKey=[secret:EXA_API_KEY]')
 })
 
-test('a skill locator reads SKILL.md from the file, mounts it per Bot, and refreshes on reconcile', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'dsb-skill-files-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
-  const skillDir = join(dir, 'release-checks')
-  mkdirSync(join(skillDir, 'scripts'), { recursive: true })
-  writeFileSync(join(skillDir, 'SKILL.md'), '# Release checks\n\nRun scripts/check.mjs before shipping.\n')
-  const env = await setup()
+test('startup tracks only already-live Agents when ctx.agents exists and skips cold sessions', async t => {
+  const state = team()
+  state.capabilities = { items: { echo: { ...mcp('echo'), approved: true, createdBy: 'chief', createdAt: 1, updatedAt: 1 } } }
+  state.bots.chief.capabilities = ['echo']
+  state.bots.worker.capabilities = ['echo']
+  const resolved = []
+  const warnings = []
+  let liveChief
+  const env = await setup({
+    state,
+    beforeLoad: ({ ctx, rt, mounts, skills }) => {
+      liveChief = testAgent('chief', mounts, skills)
+      const liveMap = new Map([['chief', liveChief]])
+      ctx.agents = { get: id => liveMap.get(id) }
+      rt.chatOf = botId => botId
+      rt.groupSessionsOf = botId => botId === 'chief' ? ['cold-group-chief'] : []
+      rt.resolveAgent = async sessionId => {
+        resolved.push(sessionId)
+        const error = new Error(`resume failed for session "${sessionId}"`)
+        error.code = 'gateway/internal'
+        throw error
+      }
+      rt.warn = (...args) => warnings.push(args.join(' '))
+    },
+  })
   t.after(() => env.dispose())
-  const { ctx, rt, mounts, skills } = env
-  await rt.capabilitySave({ name: 'release-checks', kind: 'skill', description: 'Pre-ship checks', locator: skillDir, content: 'Ignored while a locator is set.' }, { botId: 'chief' })
-  const saved = rt.state.capabilities.items['release-checks']
-  assert.equal(saved.locator, skillDir)
-  await rt.changeCapabilityAttachment('attach', { name: 'release-checks' }, 'chief')
-  const chief = testAgent('chief', mounts, skills)
-  const worker = testAgent('worker', mounts, skills)
-  for (const agent of [chief, worker]) ctx.emit('agent/created', { agent })
-  await rt.scheduleCapabilitiesReconcile()
-  const mounted = skills.get('chief').get('release-checks')
-  assert.equal(mounted.content, '# Release checks\n\nRun scripts/check.mjs before shipping.\n')
-  assert.equal(mounted.source, 'runtime')
-  assert.deepEqual(mounted.resourceBase, { kind: 'directory', path: skillDir.split(sep).join('/') })
-  assert.equal(skills.get('worker').has('release-checks'), false)
-  assert.equal(rt.capabilityStatusesView().chief['release-checks'].state, 'ready')
-  writeFileSync(join(skillDir, 'SKILL.md'), '# Release checks\n\nRun scripts/check.mjs twice.\n')
-  await rt.capabilitySave({ name: 'release-checks', kind: 'skill', description: 'Pre-ship checks', locator: skillDir }, { botId: 'chief' })
-  await rt.scheduleCapabilitiesReconcile()
-  assert.equal(skills.get('chief').get('release-checks').content, '# Release checks\n\nRun scripts/check.mjs twice.\n')
-  const withoutLocator = mounts.findLast(mount => mount.sessionId === 'chief' && mount.plugin.name === 'ds-bot-capability-skill-release-checks')
-  await rt.capabilitySave({ name: 'plain', kind: 'skill', description: 'Plain', content: 'In-memory only.' }, { botId: 'chief' })
-  await rt.changeCapabilityAttachment('attach', { name: 'plain' }, 'chief')
-  await rt.scheduleCapabilitiesReconcile()
-  assert.equal(skills.get('chief').get('plain').content, 'In-memory only.')
-  assert.equal(skills.get('chief').get('plain').resourceBase, undefined)
-  assert.equal(withoutLocator.disposed, false)
-  await rt.changeCapabilityAttachment('detach', { name: 'release-checks' }, 'chief')
-  await rt.scheduleCapabilitiesReconcile()
-  assert.equal(skills.get('chief').has('release-checks'), false)
+  await new Promise(resolve => setImmediate(resolve))
+  await env.rt.scheduleCapabilitiesReconcile()
+  assert.equal(resolved.includes('chief'), false)
+  assert.equal(resolved.includes('worker'), false)
+  assert.equal(resolved.includes('cold-group-chief'), false)
+  assert.deepEqual(warnings.filter(line => line.includes('capability')), [])
+  assert.deepEqual(env.mounts.map(mount => mount.sessionId), ['chief'])
+
+  // Missing sessions during explicit attachment do not emit noisy resolve warnings.
+  env.rt.resolveAgent = async sessionId => {
+    const error = new Error(`session "${sessionId}" not found`)
+    error.code = 'session/not-found'
+    throw error
+  }
+  await env.rt.changeCapabilityAttachment('attach', { name: 'echo' }, 'helper')
+  assert.deepEqual(warnings.filter(line => line.includes('capability')), [])
 })
 
-test('a skill whose locator folder is gone fails to mount and says so', async t => {
-  const dir = mkdtempSync(join(tmpdir(), 'dsb-skill-missing-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }))
+test('capabilities startup and attachment tolerate a throwing Cordis ctx.agents getter', async t => {
+  const state = team()
+  state.capabilities = { items: { echo: { ...mcp('echo'), approved: true, createdBy: 'chief', createdAt: 1, updatedAt: 1 } } }
+  state.bots.chief.capabilities = ['echo']
+  const warnings = []
+  const env = await setup({
+    state,
+    beforeLoad: ({ ctx, rt, mounts, skills }) => {
+      Object.defineProperty(ctx, 'agents', {
+        configurable: true,
+        get() { throw new Error('cannot get property "agents" without inject') },
+      })
+      const existing = Object.fromEntries(['chief', 'worker'].map(id => [id, testAgent(id, mounts, skills)]))
+      rt.chatOf = botId => botId
+      rt.groupSessionsOf = () => []
+      rt.resolveAgent = async id => existing[id]
+      rt.warn = (...args) => warnings.push(args.join(' '))
+    },
+  })
+  t.after(() => env.dispose())
+  await new Promise(resolve => setImmediate(resolve))
+  await env.rt.scheduleCapabilitiesReconcile()
+  assert.deepEqual(warnings.filter(line => line.includes('capability')), [])
+  assert.deepEqual(env.mounts.map(mount => mount.sessionId), ['chief'])
+  await env.rt.changeCapabilityAttachment('attach', { name: 'echo' }, 'worker')
+  await env.rt.scheduleCapabilitiesReconcile()
+  assert.deepEqual(warnings.filter(line => line.includes('capability')), [])
+  assert.deepEqual(env.mounts.map(mount => mount.sessionId).sort(), ['chief', 'worker'])
+})
+
+test('built-in Catalog skills stay off until a Bot gets them in catalog mode and loads them with use_pack', async t => {
   const env = await setup()
   t.after(() => env.dispose())
-  const { ctx, rt, mounts, skills } = env
-  const gone = join(dir, 'gone')
-  writeFileSync(join(dir, 'other.txt'), 'x')
-  await rt.capabilitySave({ name: 'gone', kind: 'skill', description: 'Missing folder', locator: gone }, { botId: 'chief' })
-  await rt.changeCapabilityAttachment('attach', { name: 'gone' }, 'chief')
-  ctx.emit('agent/created', { agent: testAgent('chief', mounts, skills) })
-  await rt.scheduleCapabilitiesReconcile()
-  const status = rt.capabilityStatusesView().chief.gone
-  assert.equal(status.state, 'error')
-  assert.equal(skills.get('chief').has('gone'), false)
+  const { rt, ctx, mounts, skills } = env
+  const render = id => ctx.sections.get('feature-packs').text({ agent: { id } })
+  const names = ['blast-radius', 'bug-fix-goal', 'prove-it-works', 'sharpen-ask', 'test-first', 'verification-skill']
+  const listed = rt.capabilityLibraryView().filter(item => item.builtin)
+  assert.deepEqual(listed.map(item => item.name).sort(), [...names, 'verified-work'].sort())
+  assert.deepEqual(rt.capabilityLibraryView().find(item => item.name === 'verified-work').items.sort(), names)
+  assert.deepEqual(rt.state.capabilities.items, {})
+  const chief = testAgent('chief', mounts, skills)
+  rt.resolveAgent = async () => chief
+  await created(env)({ agent: chief })
+  await rt.reconcileCapabilities()
+  assert.equal(skills.get('chief').size, 0)
+  assert.equal(render('chief'), '')
+  await assert.rejects(rt.changeCapabilityAttachment('attach', { name: 'verified-work' }, 'chief'), /mode catalog/)
+  await assert.rejects(rt.capabilityEndpoint('bot-capability', { botId: 'chief', name: 'test-first', attached: true }), /mode catalog/)
+  assert.deepEqual(rt.state.bots.chief.capabilities, [])
+  await rt.changeCapabilityAttachment('attach', { name: 'verified-work', mode: 'catalog' }, 'chief')
+  assert.deepEqual(rt.state.bots.chief.packs, ['verified-work'])
+  await rt.reconcileCapabilities()
+  assert.equal(skills.get('chief').size, 0)
+  await ctx.listeners.get('session/event').find(listener => listener.name === 'finishFeaturePacks')(chief.session, { type: 'turn/end' })
+  assert.match(render('chief'), /# Feature packs\n- verified-work: DS Bot verification practices/)
+  const loaded = await rt.usePack('chief', 'verified-work')
+  for (const name of names) assert.match(loaded, new RegExp(`${name}: ready`))
+  assert.deepEqual([...skills.get('chief').keys()].sort(), names)
+  assert.match(skills.get('chief').get('test-first').content, /Watch it fail/)
+  assert.equal(skills.get('worker'), undefined)
+})
+
+test('built-in Catalog skills cannot be changed or deleted, but packs and saved copies can use their names', async t => {
+  const env = await setup()
+  t.after(() => env.dispose())
+  const { rt } = env
+  await assert.rejects(rt.capabilitySave({ name: 'test-first', kind: 'skill', content: 'Mine' }, { ui: true }), /built-in/)
+  await assert.rejects(rt.capabilitySave({ name: 'verified-work', kind: 'pack', items: [] }, { botId: 'chief' }), /built-in/)
+  await assert.rejects(rt.capabilityDelete('blast-radius', { ui: true }), /built-in/)
+  const pack = await rt.capabilitySave({ name: 'my-checks', kind: 'pack', items: ['test-first', 'blast-radius'] }, { ui: true })
+  assert.deepEqual(pack.items, ['test-first', 'blast-radius'])
+  await rt.changeCapabilityAttachment('attach', { name: 'my-checks', mode: 'catalog' }, 'chief')
+  assert.ok(rt.state.bots.chief.packs.includes('my-checks'))
+  rt.state.capabilities.items['sharpen-ask'] = { name: 'sharpen-ask', kind: 'skill', description: 'Saved earlier', content: 'Old', createdBy: null, createdAt: 1, updatedAt: 1 }
+  assert.equal(rt.capabilityLibraryView().find(item => item.name === 'sharpen-ask').description, 'Saved earlier')
+  await rt.changeCapabilityAttachment('attach', { name: 'sharpen-ask' }, 'chief')
+  assert.ok(rt.state.bots.chief.capabilities.includes('sharpen-ask'))
+  await rt.capabilityDelete('sharpen-ask', { ui: true })
+  assert.equal(rt.capabilityLibraryView().find(item => item.name === 'sharpen-ask').builtin, true)
+})
+
+test('a saved pack never makes a built-in Catalog skill Always on', async t => {
+  const env = await setup()
+  t.after(() => env.dispose())
+  const { rt, mounts, skills } = env
+  await rt.capabilitySave({ name: 'my-checks', kind: 'pack', items: ['test-first'] }, { ui: true })
+  await assert.rejects(rt.changeCapabilityAttachment('attach', { name: 'my-checks' }, 'chief'), /mode catalog/)
+  assert.equal(rt.state.bots.chief.capabilities?.includes('my-checks') ?? false, false)
+  await rt.capabilitySave({ name: 'notes', kind: 'skill', content: 'Take notes.' }, { ui: true })
+  await rt.capabilitySave({ name: 'my-notes', kind: 'pack', items: ['notes'] }, { ui: true })
+  await rt.changeCapabilityAttachment('attach', { name: 'my-notes' }, 'chief')
+  await assert.rejects(rt.capabilitySave({ name: 'my-notes', kind: 'pack', items: ['notes', 'test-first'] }, { ui: true }), /In catalog/)
+  assert.deepEqual(rt.state.capabilities.items['my-notes'].items, ['notes'])
+  rt.state.capabilities.items['my-notes'].items = ['notes', 'test-first']
+  const chief = testAgent('chief', mounts, skills)
+  rt.resolveAgent = async () => chief
+  await created(env)({ agent: chief })
+  assert.deepEqual([...skills.get('chief').keys()], ['notes'])
+})
+
+test('a saved capability that shadows a built-in name is left out of the built-in pack', async t => {
+  const env = await setup()
+  t.after(() => env.dispose())
+  const { rt, mounts, skills } = env
+  rt.state.capabilities.items['test-first'] = { name: 'test-first', kind: 'pack', description: 'Saved earlier', items: [], createdBy: null, createdAt: 1, updatedAt: 1 }
+  rt.state.capabilities.items['blast-radius'] = { ...mcp('blast-radius'), approved: true, createdBy: null, createdAt: 1, updatedAt: 1 }
+  assert.deepEqual(rt.capabilityLibraryView().find(item => item.name === 'verified-work').items.sort(), ['bug-fix-goal', 'prove-it-works', 'sharpen-ask', 'verification-skill'])
+  const chief = testAgent('chief', mounts, skills)
+  rt.resolveAgent = async () => chief
+  await created(env)({ agent: chief })
+  await rt.changeCapabilityAttachment('attach', { name: 'verified-work', mode: 'catalog' }, 'chief')
+  const loaded = await rt.usePack('chief', 'verified-work')
+  assert.doesNotMatch(loaded, /test-first|blast-radius/)
+  assert.deepEqual([...skills.get('chief').keys()].sort(), ['bug-fix-goal', 'prove-it-works', 'sharpen-ask', 'verification-skill'])
+  assert.equal(mounts.some(record => record.config?.serverName === 'blast-radius'), false)
 })

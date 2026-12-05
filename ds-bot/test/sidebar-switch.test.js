@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { build } from 'esbuild'
+import { visibleSidebarTargets } from '../src/client/shortcuts-model.js'
 import { createSource } from '../src/client/sources.js'
 
 // jsdom comes from the harness that test/harness-resolve.mjs found, like the dsh packages.
@@ -17,7 +18,7 @@ const { JSDOM } = createRequire(join(process.env.DSH_HARNESS ?? join(PLUGIN, '..
 // fixtures retain refs across commits and run their layout effects after each render.
 const { outputFiles } = await build({
   stdin: {
-    contents: "export { SHELL_CSS } from './src/client/styles.js'\nexport { SIDEBAR_CSS, TeamSidebar, PluginsButton } from './src/client/sidebar.js'\nexport { dshCollapsed, installFrameWatch, sidebarTrackWidth, chatRoom } from './src/client/frame-watch.js'",
+    contents: "export { SHELL_CSS, botOwnCss } from './src/client/styles.js'\nexport { DSH_SHELL_CSS } from './src/client/styles-dsh.js'\nexport { SIDEBAR_CSS, TeamSidebar, PluginsButton } from './src/client/sidebar.js'\nexport { dshCollapsed, installFrameWatch, sidebarTrackWidth, chatRoom } from './src/client/frame-watch.js'",
     resolveDir: PLUGIN,
   },
   bundle: true, format: 'cjs', platform: 'browser', write: false, logLevel: 'silent',
@@ -60,13 +61,12 @@ const sandbox = {
   window: viewport,
 }
 runInNewContext(outputFiles[0].text, sandbox)
-const { SHELL_CSS, SIDEBAR_CSS, TeamSidebar, PluginsButton, dshCollapsed, installFrameWatch, sidebarTrackWidth, chatRoom } = module.exports
+const { SHELL_CSS, botOwnCss, DSH_SHELL_CSS, SIDEBAR_CSS, TeamSidebar, PluginsButton, dshCollapsed, installFrameWatch, sidebarTrackWidth, chatRoom } = module.exports
 
-function navigationSidebar(wide, { leftDrawer = false } = {}) {
+function navigationSidebar(wide, { leftDrawer = false, room = { id: 'room', name: 'Team', members: [], createdAt: 2 } } = {}) {
   const calls = []
   const refs = []
   const bot = { id: 'writer', name: 'Writer', createdAt: 1 }
-  const room = { id: 'room', name: 'Team', members: [], createdAt: 2 }
   const agent = { id: 'agent', sessions: ['session'], createdAt: 3 }
   const roster = { bots: [bot], rooms: [room], agents: [agent], byId: { writer: bot }, ready: true }
   const actions = Object.fromEntries(['openSession', 'openAgent', 'openAgentSession', 'newAgentSession'].map(name => [name, id => { calls.push([name, id]); return id }]))
@@ -79,7 +79,7 @@ function navigationSidebar(wide, { leftDrawer = false } = {}) {
     if (['BotRow', 'RoomRow', 'AgentRow'].includes(node.type?.name)) rows.push(node)
     walk(node.props?.children)
   }
-  const render = (nextWide = wide) => {
+  const render = (nextWide = wide, sessions = { ids: [], byId: {} }) => {
     wide = nextWide
     renderRefs = refs
     refIndex = 0
@@ -87,7 +87,7 @@ function navigationSidebar(wide, { leftDrawer = false } = {}) {
     const tree = TeamSidebar({
       wide, actions,
       useRoster: pick => pick(roster), useUi: pick => pick({ unread: {}, leftDrawer }), useRegistry: pick => pick({}),
-      useSessions: pick => pick({ ids: [], byId: {} }), useUpdate: () => ({}),
+      useSessions: pick => pick(sessions), useUpdate: () => ({}),
     })
     renderRefs = undefined
     const effects = layoutEffects
@@ -97,7 +97,7 @@ function navigationSidebar(wide, { leftDrawer = false } = {}) {
     walk(tree)
   }
   render()
-  return { calls, rows, actions, render }
+  return { calls, rows, actions, render, roster }
 }
 
 for (const width of [390, 1023, 1024, 1280]) {
@@ -130,6 +130,45 @@ test('a row picked outside the drawer leaves it alone', () => {
   const side = navigationSidebar(false)
   side.rows[0].props.actions.openSession('picked')
   assert.deepEqual(side.calls, [['openSession', 'picked']])
+})
+
+test('a group chat keeps its sidebar position until it gets an activity time', () => {
+  viewport.innerWidth = 1280
+  const { render, rows } = navigationSidebar(true)
+  const order = () => rows.map(({ props }) => (props.bot ?? props.room ?? props.agent).id)
+  const withRoom = (session) => render(true, { ids: ['room'], byId: { room: session } })
+  const opened = { id: 'room', retainedBy: { mainView: 1 } }
+
+  assert.deepEqual(order(), ['agent', 'room', 'writer'])
+  for (const updatedAt of [undefined, 0, -1, Number.NaN, Infinity]) {
+    withRoom({ ...opened, updatedAt })
+    assert.deepEqual(order(), ['agent', 'room', 'writer'])
+  }
+  withRoom({ ...opened, updatedAt: 4 })
+  assert.deepEqual(order(), ['room', 'agent', 'writer'])
+})
+
+test('sidebar and shortcuts preserve roster order for ties and put untimed chats last', () => {
+  viewport.innerWidth = 1280
+  const byId = { writer: { updatedAt: 3 }, room: { updatedAt: 0 }, session: { updatedAt: 3 } }
+  for (const createdAt of [undefined, Number.NaN, Infinity]) {
+    const room = { id: 'room', name: 'Team', members: [], createdAt }
+    const { render, rows, roster } = navigationSidebar(true, { room })
+    render(true, { ids: Object.keys(byId), byId })
+    const order = rows.map(({ props }) => (props.bot ?? props.room ?? props.agent).id)
+    assert.deepEqual(order, ['writer', 'agent', 'room'])
+    assert.deepEqual(visibleSidebarTargets(roster, byId).map(item => item.id), order)
+  }
+})
+
+test('sidebar and shortcuts order unopened chats by their saved activity', () => {
+  viewport.innerWidth = 1280
+  const room = { id: 'room', name: 'Team', members: [], createdAt: 2, lastAt: 4 }
+  const { render, rows, roster } = navigationSidebar(true, { room })
+  roster.botTails = { writer: { lastAt: 5 } }
+  render()
+  assert.deepEqual(rows.map(({ props }) => (props.bot ?? props.room ?? props.agent).id), ['writer', 'room', 'agent'])
+  assert.deepEqual(visibleSidebarTargets(roster, {}).map(item => item.id), ['writer', 'room', 'agent'])
 })
 
 // A Bot working in its own chat previews what it is doing, the way a group row does
@@ -185,10 +224,13 @@ test('a running Bot\'s sidebar row shows what it is doing', () => {
   assert.doesNotMatch(textOf(previews[0]), /^Writer ·/)
 })
 
-test('an idle Bot\'s sidebar row keeps the message preview', () => {
+test('an idle Bot shows its saved preview before the chat is opened', () => {
   viewport.innerWidth = 1280
   const bot = { id: 'writer', name: 'Writer', createdAt: 1 }
-  const roster = { bots: [bot], rooms: [], agents: [], byId: { writer: bot }, ready: true, exchangeTurns: {} }
+  const roster = {
+    bots: [bot], rooms: [], agents: [], byId: { writer: bot }, ready: true, exchangeTurns: {},
+    botTails: { writer: { lastAt: 100, preview: 'Saved reply' } },
+  }
   const rows = []
   const walk = (node) => {
     if (Array.isArray(node)) { node.forEach(walk); return }
@@ -221,7 +263,8 @@ test('an idle Bot\'s sidebar row keeps the message preview', () => {
     collect(node.props?.children)
   }
   collect(expand(rows[0].type(rows[0].props)))
-  assert.equal(previews.length, 0)
+  assert.equal(previews.length, 1)
+  assert.equal(previews[0].props.children[0], 'Saved reply')
 })
 
 // The rail shows avatars only, and a group's name can be 60 characters long: a row whose
@@ -268,62 +311,6 @@ test('a sidebar row shows its name on hover when the name is hidden or cut', () 
   assert.equal(wide.BotRow.props.onMouseEnter, wide.RoomRow.props.onMouseEnter)
 })
 
-// The Bot's label rides its name's line, and the line under it keeps the preview.
-test('a sidebar row shows the Bot\'s label beside its name, and nowhere else', () => {
-  viewport.innerWidth = 1280
-  const partsOf = (role, busy = false) => {
-    const bot = { id: 'writer', name: 'Writer', role, createdAt: 1 }
-    const roster = { bots: [bot], rooms: [], agents: [], byId: { writer: bot }, ready: true, exchangeTurns: {} }
-    const rows = []
-    const walk = (node) => {
-      if (Array.isArray(node)) { node.forEach(walk); return }
-      if (!node || typeof node !== 'object') return
-      if (node.type?.name === 'BotRow') rows.push(node)
-      walk(node.props?.children)
-    }
-    walk(TeamSidebar({
-      wide: true,
-      actions: Object.fromEntries(['openSession', 'openAgent', 'openAgentSession', 'newAgentSession', 'openMenu', 'openPalette', 'openNewChat', 'toggleSidebar', 'clearUnread'].map(name => [name, () => {}])),
-      useRoster: pick => pick(roster), useUi: pick => pick({ unread: {} }), useRegistry: pick => pick({}),
-      useSessions: pick => pick({ ids: [], byId: {} }), useUpdate: () => ({}),
-      useSessionStatus: pick => pick(busy ? new Map([['writer', { running: true }]]) : new Map()), useSessionRetainInfo: () => null,
-      useActivity: pick => pick(busy ? { writer: 'working' } : {}), useWork: pick => pick({ waiting: {}, rooms: {}, approvals: [] }),
-    }))
-    const expand = (node) => {
-      if (Array.isArray(node)) return node.map(expand)
-      if (!node || typeof node !== 'object') return node
-      if (typeof node.type === 'function') return expand(node.type(node.props))
-      return { ...node, props: { ...node.props, children: expand(node.props.children) } }
-    }
-    const found = {}
-    const collect = (node) => {
-      if (Array.isArray(node)) { node.forEach(collect); return }
-      if (!node || typeof node !== 'object') return
-      if (['bt-row-name', 'bt-row-preview'].includes(node.props?.className)) found[node.props.className] = node
-      collect(node.props?.children)
-    }
-    collect(expand(rows[0].type(rows[0].props)))
-    return found
-  }
-  const text = node => (node === null || node === undefined || typeof node === 'boolean' ? ''
-    : typeof node === 'string' || typeof node === 'number' ? String(node)
-      : Array.isArray(node) ? node.map(text).join('') : text(node.props?.children))
-  const classesOf = line => line.props.children.map(child => child?.props?.className).filter(Boolean)
-  const labelled = partsOf('DSH 开发')
-  assert.deepEqual(classesOf(labelled['bt-row-name']), ['bt-row-title', 'bt-tag'])
-  assert.equal(text(labelled['bt-row-name'].props.children.find(child => child?.props?.className === 'bt-tag')), 'DSH 开发')
-  // No label: the name stands alone, and an absent one never leaves an empty tag.
-  assert.deepEqual(classesOf(partsOf(undefined)['bt-row-name']), ['bt-row-title'])
-  // The preview line never carries it.
-  assert.deepEqual(classesOf(partsOf('DSH 开发')['bt-row-preview'] ?? { props: { children: [] } }).filter(name => name === 'bt-tag'), [])
-  // The label shows the same whether the Bot is idle or at work: what it is doing moves to
-  // the line below and never displaces it.
-  const busy = partsOf('DSH 开发', true)
-  assert.deepEqual(classesOf(busy['bt-row-name']), ['bt-row-title', 'bt-tag'])
-  assert.deepEqual(classesOf(busy['bt-row-preview']).filter(name => name === 'bt-tag'), [])
-  assert.match(text(busy['bt-row-preview']), /…$/)
-})
-
 test('preparing sidebar navigation leaves actions elsewhere unchanged', () => {
   viewport.innerWidth = 390
   const { actions, calls } = navigationSidebar(true)
@@ -345,23 +332,27 @@ function rulesOf(css) {
     at = end
   }
 }
-const SHELL_PARTS = /_logoRow|_brand|_toggle|_newSession|_footArea|_collapsed|_topStrip|bt-side-collapse|bt-title-toggle/
-const rules = [...rulesOf(SHELL_CSS), ...rulesOf(SIDEBAR_CSS)].filter(rule => SHELL_PARTS.test(rule.selector))
+const SHELL_PARTS = /_logoRow|_brand|_toggle|_newSession|_footArea|_collapsed|_topStrip|data-shell-leading|data-sidebar-opener|bt-side-collapse|bt-title-toggle/
+const rules = [...rulesOf(SHELL_CSS), ...rulesOf(DSH_SHELL_CSS), ...rulesOf(SIDEBAR_CSS)].filter(rule => SHELL_PARTS.test(rule.selector))
 const hiding = rules.filter(rule => /display:none/.test(rule.body))
 const showing = rules.filter(rule => /display:inline-flex/.test(rule.body))
 
-// The shell sidebar's own markup (dsh-client-ui-sidebar SidebarRoot), reduced to what the
-// team view reshapes: the switch is in the logo row, except in a macOS desktop window,
-// where it sits in the strip by the window buttons. `mac` is DSH Desktop with the system
-// title bar; `mac-frameless` is the packaged app, whose window has no system title bar and
-// so carries the title-bar attribute as well.
-function shell({ platform, collapsed }) {
+// The shell sidebar's own markup (dsh-client-ui-layout AppFrame + dsh-client-ui-sidebar
+// SidebarRoot / HeaderLeadingControls), reduced to what the team view reshapes: the switch
+// is in the logo row, in the top strip of a macOS desktop window, or in the frame's
+// `shell.leading` seat on narrow drawers (<768px) and collapsed macOS frames. `mac` is DSH
+// Desktop with the system title bar; `mac-frameless` is the packaged app, whose window has
+// no system title bar and so carries the title-bar attribute as well.
+function shell({ platform, collapsed, drawer = false }) {
   const darwin = platform === 'mac' || platform === 'mac-frameless'
   const titlebar = platform === 'windows' || platform === 'mac-frameless'
+  const leadingMounted = drawer || (darwin && collapsed)
   const toggle = '<button class="x_iconButton x_toggle" aria-label="Toggle sidebar"></button>'
-  // This is the Bot surface's shell: the footer rules that lay it out only apply there.
-  const html = `<!doctype html><html data-bt-surface="bot"${titlebar ? ' data-windows-titlebar' : ''}${darwin ? ' data-platform="darwin"' : ''}><body>
-    <div${collapsed ? ' data-sidebar-collapsed="true"' : ''}>
+  const leading = leadingMounted
+    ? `<div class="x_leadingSeat" data-shell-leading="true"><div class="x_controls"><button data-sidebar-opener="true" class="x_iconButton" aria-label="Open sidebar"></button>${darwin ? '<button class="x_iconButton x_leadingNew" aria-label="New session"></button>' : ''}</div></div>`
+    : ''
+  const html = `<!doctype html><html${titlebar ? ' data-windows-titlebar' : ''}${darwin ? ' data-platform="darwin"' : ''}><body>
+    <div${collapsed ? ' data-sidebar-collapsed="true"' : ''}${drawer ? ' data-sidebar-drawer="true"' : ''}>
       <div class="x_root${collapsed ? ' x_collapsed' : ''}">
         ${darwin ? `<div class="x_topStrip">${toggle}</div>` : ''}
         <div class="x_logoRow">${collapsed ? '' : '<button class="x_brand x_wide"></button>'}${darwin ? '' : toggle}</div>
@@ -370,6 +361,7 @@ function shell({ platform, collapsed }) {
         <div class="team">${collapsed ? '' : '<div class="bt-side-top"><button class="bt-round bt-side-collapse"></button></div>'}</div>
         <div class="x_footArea"><span class="bt-foot-account"></span></div>
       </div>
+      ${leading}
     </div></body></html>`
   const { document } = new JSDOM(html).window
   const hidden = (node) => {
@@ -378,7 +370,7 @@ function shell({ platform, collapsed }) {
     }
     return false
   }
-  const switches = [...document.querySelectorAll('.x_toggle, .bt-side-collapse, .bt-title-toggle')].filter(node => !hidden(node))
+  const switches = [...document.querySelectorAll('.x_toggle, [data-sidebar-opener], .bt-side-collapse, .bt-title-toggle')].filter(node => !hidden(node))
   return { document, hidden, switches }
 }
 
@@ -453,9 +445,35 @@ test('what the team view replaces in the shell sidebar stays out of sight', () =
   }
 })
 
+test('DSH shell.leading sidebar opener and desktop new-session button stay hidden in narrow drawers and collapsed macOS frames', () => {
+  for (const [label, opts] of [
+    ['web narrow drawer (collapsed)', { platform: 'web', collapsed: true, drawer: true }],
+    ['web narrow drawer (open)', { platform: 'web', collapsed: false, drawer: true }],
+    ['mac collapsed', { platform: 'mac', collapsed: true }],
+    ['mac-frameless collapsed', { platform: 'mac-frameless', collapsed: true }],
+  ]) {
+    const { document, hidden } = shell(opts)
+    const seat = document.querySelector('[data-shell-leading]')
+    const opener = document.querySelector('[data-sidebar-opener]')
+    assert.ok(seat !== null, `${label}: leading seat mounted`)
+    assert.ok(opener !== null, `${label}: sidebar opener mounted`)
+    assert.equal(hidden(seat), true, `${label}: leading seat hidden`)
+    assert.equal(hidden(opener), true, `${label}: sidebar opener hidden`)
+    const leadingNew = document.querySelector('.x_leadingNew')
+    if (leadingNew) assert.equal(hidden(leadingNew), true, `${label}: desktop leading new-session hidden`)
+  }
+  // Standalone [data-sidebar-opener] without a [data-shell-leading] wrapper stays hidden too.
+  const standalone = new JSDOM('<!doctype html><html><body><button data-sidebar-opener="true"></button></body></html>').window.document
+  const standaloneBtn = standalone.querySelector('[data-sidebar-opener]')
+  assert.equal(hiding.some(rule => standaloneBtn.matches(rule.selector)), true)
+  // Desktop SHELL_CSS stays free of DSH-private selectors, and botOwnCss(DSH_SHELL_CSS) drops them so Classic mode Settings never hides DSH's own controls.
+  assert.doesNotMatch(SHELL_CSS, /data-shell-leading|data-sidebar-opener/)
+  assert.doesNotMatch(botOwnCss(DSH_SHELL_CSS), /data-shell-leading|data-sidebar-opener/)
+})
+
 function collapsedGridRules() {
   const { document } = new JSDOM('<style></style>').window
-  document.querySelector('style').textContent = `${SHELL_CSS}\n${SIDEBAR_CSS}`
+  document.querySelector('style').textContent = `${SHELL_CSS}\n${DSH_SHELL_CSS}\n${SIDEBAR_CSS}`
   const frames = []
   const visit = (rules, media = []) => {
     for (const rule of rules) {
@@ -572,14 +590,14 @@ test('the column\'s top row hides it, on the rail too, and its edge is a drag gr
   const toggle = find(hidden, node => node.type?.name === 'TitleToggle')
   assert.equal(toggle.props.hidden, true)
   // Reduced motion disables the column fold transition and the conversation right-margin transition.
-  assert.match(SHELL_CSS, /@media\s*\(prefers-reduced-motion:reduce\)\{\.bt-leftcol\[data-folding\],\[class\*="_centerCol"\]\{transition:none\}\}/)
+  assert.match(SHELL_CSS, /@media\s*\(prefers-reduced-motion:reduce\)\{\.bt-leftcol\[data-folding\],\[data-bt-center\]\{transition:none\}\}/)
 })
 
 test('the column draws its first mount in place and slides in lockstep without overshoot or mid-flight teleport', () => {
-  const dom = new JSDOM('<!doctype html><body><div class="x_centerCol"></div><div class="bt-leftcol"></div></body>')
+  const dom = new JSDOM('<!doctype html><body><div data-bt-center></div><div class="bt-leftcol"></div></body>')
   const { document } = dom.window
   const col = document.querySelector('.bt-leftcol')
-  const center = document.querySelector('.x_centerCol')
+  const center = document.querySelector('[data-bt-center]')
   let now = 1000
   const rafQueue = new Map()
   let rafId = 1
@@ -722,11 +740,11 @@ test('the column draws its first mount in place and slides in lockstep without o
 })
 
 test('slide spring keeps open .bt-pane pinned before first frame, settles cleanly on grip pointercancel, reconciles aborted drag widths, and stays flush with non-zero collapsedWidth', () => {
-  const dom = new JSDOM('<!doctype html><body><div class="x_centerCol"></div><div class="bt-leftcol"><div class="bt-leftcol-grip"></div></div><div class="bt-pane" style="left:280px"></div></body>')
+  const dom = new JSDOM('<!doctype html><body><div data-bt-center></div><div class="bt-leftcol"><div class="bt-leftcol-grip"></div></div><div class="bt-pane" style="left:280px"></div></body>')
   const { document } = dom.window
   const col = document.querySelector('.bt-leftcol')
   const grip = col.querySelector('.bt-leftcol-grip')
-  const center = document.querySelector('.x_centerCol')
+  const center = document.querySelector('[data-bt-center]')
   const pane = document.querySelector('.bt-pane')
   let now = 2000
   const rafQueue = new Map()
@@ -885,9 +903,7 @@ test('the shell footer is a grid wherever the shell shows it', () => {
 // #452: the footer lost its Connect plugins button; the account menu and the
 // entries other plugins add keep the places they had.
 test('the Bot footer lays out the account, another plugin\'s entry and the settings trigger', () => {
-  // The Bot column's footer rules only apply while the Bot surface is up: the classic Agent
-  // page has no Bot column, and there the shell keeps its own footer layout.
-  const html = `<!doctype html><html data-bt-surface="bot"><body><div class="x_root"><div class="x_footArea">
+  const html = `<!doctype html><html><body><div class="x_root"><div class="x_footArea">
     <div class="x_footerActions">
       <div><span class="bt-foot-account"></span></div>
       <div><span class="x_other-plugin"></span></div>
@@ -938,25 +954,20 @@ test('the Plugins shortcut opens the plugin manager and names itself', () => {
   assert.deepEqual(calls, ['open'])
 })
 
-// #452: the Connect plugins button left the footer; what DS Bot puts there is
-// the account menu, the AIDE workbench entry, and the way back from Agent mode.
-// The way out to the classic Agent page is an icon in the foot of our own column,
-// not a host slot.
-test('the Bot footer holds the account, the AIDE entry and the return button', () => {
+// The foot of the team column is the sidebar's own `.bt-leftcol-foot`, not the
+// shell's footArea: only the account menu and the Agent-mode return button go
+// through the shell's action slot.
+test('the shell footer action slot holds the account and the return button only', () => {
   const source = readFileSync(new URL('../src/client/index.js', import.meta.url), 'utf8')
   const ids = [...source.matchAll(/shadow\('sidebar\.footer\.action',\s*\{[^}]*?id:\s*['"]([^'"]+)['"]/g)].map(match => match[1])
-  assert.deepEqual(ids.sort(), ['bot-account', 'bot-aide', 'bot-return'])
-  // The way out of the Bot team sits in the column's own foot, beside the account.
-  const sidebar = readFileSync(new URL('../src/client/sidebar.js', import.meta.url), 'utf8')
-  assert.match(sidebar, /className: 'bt-leftcol-foot'[^]*?toAgent/u)
-  assert.match(sidebar, /t\('Switch to classic Agent mode'\)/u)
+  assert.deepEqual(ids.sort(), ['bot-account', 'bot-return'])
 })
 
 // The edge drag writes the column and the chat's margins straight into the page, so these
 // run it on a jsdom page with real timers. The sandbox gets the page and the timers only
 // while a drag runs; the release then re-renders the sidebar at the state it stored.
 async function edgeDrag({ start, reduced = false }, run) {
-  const dom = new JSDOM('<!doctype html><body><div class="x_centerCol"></div><div class="bt-leftcol"><div class="bt-leftcol-grip"></div></div></body>')
+  const dom = new JSDOM('<!doctype html><body><div class="x_centerCol" data-bt-center></div><div class="bt-leftcol"><div class="bt-leftcol-grip"></div></div></body>')
   const { document } = dom.window
   const column = document.querySelector('.bt-leftcol')
   const grip = column.querySelector('.bt-leftcol-grip')
@@ -1137,6 +1148,27 @@ test('chat margins own auto width until both overrides are released', async () =
     assert.equal(style.getPropertyValue('width'), '')
   })
 })
+
+// Extension bundles are classic page scripts sharing one global scope, so another
+// extension's top-level `const CSS = '...'` shadows window.CSS for every later lookup,
+// and a top-level `var CSS = '...'` replaces window.CSS itself (#2356).
+for (const declare of ['const', 'var']) {
+  test(`chat margins still apply when another page script declares a top-level ${declare} CSS`, () => {
+    const dom = new JSDOM('<!doctype html><body><div class="x_centerCol"></div></body>')
+    const { document } = dom.window
+    const page = {
+      module: { exports: {} }, require: sandbox.require, window: { innerWidth: 1280 },
+      document, CSS: { escape: value => value },
+    }
+    page.exports = page.module.exports
+    runInNewContext(`${declare} CSS = ".some-extension { color: red }"`, page)
+    runInNewContext(outputFiles[0].text, page)
+    page.module.exports.chatRoom.setRight(320)
+    const rule = document.querySelector('style[data-dsh-bot="chat-room"]').sheet.cssRules[0] // Legacy style-owner attribute.
+    assert.equal(rule.selectorText, '[data-bt-center]')
+    assert.equal(rule.style.getPropertyValue('margin-right'), '320px')
+  })
+}
 
 test('an overlay sidebar strip does not reserve a grid track', async () => {
   await withDom('<!doctype html><body><div class="x_sidebarCol"></div></body>', async ({ document, getComputedStyle }) => {
@@ -1385,7 +1417,7 @@ test('continuing to drag width right after unfolding from rail clears spring lag
 })
 
 test('hiding the sidebar during post-drag settle clears inline drag styles and does not restore rail margin', async () => {
-  const dom = new JSDOM('<!doctype html><body><div class="x_centerCol"></div><div class="bt-leftcol"><div class="bt-leftcol-grip"></div></div></body>')
+  const dom = new JSDOM('<!doctype html><body><div class="x_centerCol" data-bt-center></div><div class="bt-leftcol"><div class="bt-leftcol-grip"></div></div></body>')
   const { document } = dom.window
   const column = document.querySelector('.bt-leftcol')
   const grip = column.querySelector('.bt-leftcol-grip')
@@ -1447,7 +1479,7 @@ test('hiding the sidebar during post-drag settle clears inline drag styles and d
 })
 
 test('unmounting TeamSidebar during post-drag settle strips inline drag styles and releases chatRoom.hold', async () => {
-  const dom = new JSDOM('<!doctype html><body><div class="x_centerCol"></div><div class="bt-leftcol"><div class="bt-leftcol-grip"></div></div></body>')
+  const dom = new JSDOM('<!doctype html><body><div class="x_centerCol" data-bt-center></div><div class="bt-leftcol"><div class="bt-leftcol-grip"></div></div></body>')
   const { document } = dom.window
   const column = document.querySelector('.bt-leftcol')
   const grip = column.querySelector('.bt-leftcol-grip')
@@ -1521,7 +1553,7 @@ test('unmounting TeamSidebar during post-drag settle strips inline drag styles a
 })
 
 test('aborting an active drag on hide ignores pointerup, and panelYield during settle keeps rail margin', async () => {
-  const dom = new JSDOM('<!doctype html><body><div class="x_centerCol"></div><div class="bt-leftcol"><div class="bt-leftcol-grip"></div></div></body>')
+  const dom = new JSDOM('<!doctype html><body><div class="x_centerCol" data-bt-center></div><div class="bt-leftcol"><div class="bt-leftcol-grip"></div></div></body>')
   const { document } = dom.window
   const column = document.querySelector('.bt-leftcol')
   const grip = column.querySelector('.bt-leftcol-grip')

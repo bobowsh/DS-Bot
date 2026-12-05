@@ -1,9 +1,9 @@
 {
-  "name": "deepseek-bot",
-  "productName": "LinkHarness",
-  "version": "0.4.2",
+  "name": "dsbot",
+  "productName": "DS Bot",
+  "version": "0.4.7",
   "private": true,
-  "description": "LinkHarness desktop app: the ds-bot team on its own pinned DeepSeek Harness.",
+  "description": "DS Bot desktop app: the ds-bot team on its own pinned DeepSeek Harness.",
   "author": "Fei2411",
   "homepage": "https://github.com/Fei-Craft/DS-Bot",
   "desktopName": "dsbot.desktop",
@@ -12,8 +12,11 @@
   "main": "src/main.mjs",
   "scripts": {
     "build": "vite build",
+    "prestart": "npm run build",
     "start": "electron .",
+    "prepack": "npm run build",
     "pack": "electron-builder --dir --publish never",
+    "predist": "npm run build",
     "dist": "node scripts/dist.mjs",
     "check-packed": "node scripts/check-packed.mjs",
     "runtime": "node scripts/prepare-runtime.mjs",
@@ -71,6 +74,7 @@
     "electron-updater": "6.8.10",
     "js-yaml": "4.3.2",
     "pnpm": "11.7.0",
+    "undici": "8.11.2",
     "ws": "8.18.3",
     "yaml": "2.9.1"
   },
@@ -91,21 +95,13 @@
     "remark-gfm": "4.0.1",
     "remark-math": "6.0.0",
     "tar": "7.5.22",
-    "vite": "8.3.4",
-    "dsh-chat-import": "0.26.9"
+    "vite": "8.3.4"
   },
   "overrides": {
     "@deepseek-ai/cordis": "4.1.0",
     "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-web": "0.2.2-rc.5",
-    "dsh-chat-import": {
-      "@deepseek-ai/cordis": "4.1.0",
-      "@deepseek-ai/dsh": "0.2.2-rc.5",
-      "@deepseek-ai/dsh-client-locale": "0.2.2-rc.5",
-      "@deepseek-ai/schemastery": "3.19.0",
-      "react": "19.3.0"
-    }
+    "@deepseek-ai/dsh-web": "0.2.2-rc.5"
   },
   "optionalDependencies": {
     "@deepseek-ai/dsh-experimental-cua-macos": "0.2.2-rc.5"

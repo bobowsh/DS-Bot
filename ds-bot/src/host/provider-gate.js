@@ -8,10 +8,41 @@
 // restart-resumed turns also pace one at a time per provider so startup recovery
 // never reproduces a multi-Bot thundering herd.
 import { SOURCE_KIND } from './constants.js'
+import { isContextOnlySource } from './context-messages.js'
 import { isOverloadFailure, normalizeFailureCode } from './overload.js'
+import { rootOf, serviceOf, unwrapService } from './services.js'
 
 const DEFAULT_RECOVERY_WINDOW_MS = 60_000
 const CONGESTION_CODES = new Set(['TIMEOUT', 'RATE_LIMIT', 'SERVER', 'TRANSPORT'])
+// Preserve active entries, queued waiters, and learned congestion windows across
+// in-place plugin reloads without mutating DSH services.
+const GATE_STORES_KEY = Symbol.for('ds-bot:provider-gate-stores')
+const gateStores = () => (globalThis[GATE_STORES_KEY] ??= new WeakMap())
+
+// Prefer the application root context so all plugin fibers share one gate store.
+// Under Cordis strict inject (DSH 0.2.3+) reading `ctx.root` throws, so fall back
+// to the unwrapped `llm` service object (Cordis wraps each read in a fresh proxy,
+// so unwrapping preserves identity across in-place plugin reloads). The final
+// `ctx` fallback is only for synthetic test stubs with no `llm` service.
+function storeKeyOf(ctx) {
+  const root = rootOf(ctx)
+  if (root !== undefined) return root
+  const llm = unwrapService(serviceOf(ctx, 'llm'))
+  if (llm !== undefined && typeof llm === 'object' && llm !== null) return llm
+  return typeof ctx === 'object' && ctx !== null ? ctx : undefined
+}
+
+function storeOf(ctx) {
+  const key = storeKeyOf(ctx)
+  if (key === undefined) return { providers: new Map(), nextSeq: 0, activeRt: undefined, lastRecoveryWindowMs: DEFAULT_RECOVERY_WINDOW_MS }
+  const stores = gateStores()
+  let store = stores.get(key)
+  if (store === undefined) {
+    store = { providers: new Map(), nextSeq: 0, activeRt: undefined, lastRecoveryWindowMs: DEFAULT_RECOVERY_WINDOW_MS }
+    stores.set(key, store)
+  }
+  return store
+}
 
 function congestionKind(failure) {
   if (failure === undefined || failure === null) return undefined
@@ -22,25 +53,53 @@ function congestionKind(failure) {
   return code === 'TIMEOUT' ? 'timeout' : 'overload'
 }
 
-function isResumeOpeningRequest(options) {
+const isResumeSource = source => source?.kind === SOURCE_KIND
+  && (source.resumed === true || source.role === 'resume')
+
+function currentTurnUserSources(rt, sessionId) {
+  if (typeof sessionId !== 'string' || sessionId === '') return undefined
+  const session = serviceOf(rt.ctx, 'sessions')?.get?.(sessionId)
+  if (session === undefined || typeof session.eventAt !== 'function' || !Number.isInteger(session.seq)) return undefined
+  const sources = []
+  for (let seq = session.seq - 1; seq >= 0; seq -= 1) {
+    const ev = session.eventAt(seq)
+    if (ev?.type === 'turn/start') return sources
+    if (ev?.type === 'turn/end') return undefined
+    if (ev?.type === 'user/message') {
+      const source = ev.data?.source ?? ev.data?.message?.source
+      if (!isContextOnlySource(source)) sources.push(source)
+    }
+  }
+  return undefined
+}
+
+function isResumeOpeningRequest(rt, options, logicalSessionId) {
   const messages = Array.isArray(options?.messages) ? options.messages : []
   const since = messages.findLastIndex(msg => msg?.role === 'assistant' || msg?.role === 'tool') + 1
-  const turnUsers = messages.slice(since).filter(msg => msg?.role === 'user')
+  const turnUsers = messages.slice(since).filter(msg => msg?.role === 'user' && !isContextOnlySource(msg.source))
   if (turnUsers.length === 0) return false
-  return turnUsers.every(msg => msg?.source?.kind === SOURCE_KIND
-    && (msg.source.resumed === true || msg.source.role === 'resume'))
+  // Prefer the current open turn's consumed inputs from the live session so an unanswered
+  // user prompt from a silently-interrupted earlier turn never masks a restart continuation,
+  // while fresh user input arriving in the recovery turn still bypasses resume pacing.
+  const currentSources = currentTurnUserSources(rt, logicalSessionId)
+  if (currentSources !== undefined && currentSources.length > 0) {
+    return currentSources.every(isResumeSource)
+  }
+  // Fallback when no live session event log is attached: the latest waking user message must
+  // be a restart continuation (a fresh user message after it disqualifies resume pacing).
+  return isResumeSource(turnUsers.at(-1)?.source)
 }
 
 function classifyRequest(rt, options) {
   const logicalSessionId = rt.originalSessionId?.(options) ?? options?.sessionId
   const isAux = options?.purpose !== undefined || rt.ownRequest?.(options) === true
-  const isResume = !isAux && isResumeOpeningRequest(options)
-  if (isAux || isResume) return { priority: 2, isResume }
+  const isResume = !isAux && isResumeOpeningRequest(rt, options, logicalSessionId)
+  if (isAux || isResume) return { priority: 2, isResume, logicalSessionId }
   const isInteractiveDm = typeof logicalSessionId === 'string' && logicalSessionId !== ''
     && rt.chatOwners?.has(logicalSessionId) === true
     && rt.taskOwners?.has(logicalSessionId) !== true
     && rt.groupOwners?.has(logicalSessionId) !== true
-  return { priority: isInteractiveDm ? 0 : 1, isResume: false }
+  return { priority: isInteractiveDm ? 0 : 1, isResume: false, logicalSessionId }
 }
 
 function abortedChunk(message = 'Request aborted') {
@@ -55,13 +114,21 @@ function abortedChunk(message = 'Request aborted') {
 
 export function install(rt) {
   const { ctx } = rt
-  const lifetime = new AbortController()
-  const providers = new Map()
-  let nextSeq = 0
+  const store = storeOf(ctx)
+  store.activeRt = rt
+  const configuredWindow = rt.config?.providerGateRecoveryMs
+  if (Number.isFinite(configuredWindow) && configuredWindow > 0) {
+    store.lastRecoveryWindowMs = configuredWindow
+  }
+  const { providers } = store
 
   const recoveryWindowMs = () => {
-    const configured = rt.config?.providerGateRecoveryMs
-    return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_RECOVERY_WINDOW_MS
+    const configured = store.activeRt?.config?.providerGateRecoveryMs
+    if (Number.isFinite(configured) && configured > 0) {
+      store.lastRecoveryWindowMs = configured
+      return configured
+    }
+    return store.lastRecoveryWindowMs ?? DEFAULT_RECOVERY_WINDOW_MS
   }
 
   const stateOf = (provider) => {
@@ -135,28 +202,33 @@ export function install(rt) {
       if (pickedIndex === -1) break
       const [waiter] = state.queue.splice(pickedIndex, 1)
       waiter.cleanup()
-      if (waiter.signal.aborted) {
+      if (waiter.signal?.aborted) {
         waiter.resolve(undefined)
         continue
       }
-      waiter.resolve(admitEntry(state, waiter.isResume))
+      const entry = admitEntry(state, waiter.isResume)
+      waiter.slot.entry = entry
+      waiter.resolve(entry)
     }
   }
 
-  const acquire = (state, { priority, isResume }, signal) => {
+  const acquire = (state, { priority, isResume }, signal, slot) => {
     maybeRecoverIdle(state)
-    if (signal.aborted) return Promise.resolve(undefined)
+    if (signal?.aborted) return Promise.resolve(undefined)
     if (canAdmit(state, isResume)) {
-      return Promise.resolve(admitEntry(state, isResume))
+      const entry = admitEntry(state, isResume)
+      slot.entry = entry
+      return Promise.resolve(entry)
     }
     return new Promise((resolve) => {
       const waiter = {
         priority,
         isResume,
-        seq: ++nextSeq,
+        seq: ++store.nextSeq,
         signal,
+        slot,
         resolve,
-        cleanup: () => signal.removeEventListener('abort', onAbort),
+        cleanup: () => signal?.removeEventListener('abort', onAbort),
       }
       function onAbort() {
         const idx = state.queue.indexOf(waiter)
@@ -164,7 +236,7 @@ export function install(rt) {
         waiter.cleanup()
         resolve(undefined)
       }
-      signal.addEventListener('abort', onAbort, { once: true })
+      signal?.addEventListener('abort', onAbort, { once: true })
       state.queue.push(waiter)
     })
   }
@@ -190,7 +262,7 @@ export function install(rt) {
     state.congestedEpoch += 1
     state.limit = Number.isFinite(state.limit) ? Math.min(state.limit, nextLimit) : nextLimit
     if (state.limit !== previous) {
-      rt.warn?.(
+      store.activeRt?.warn?.(
         'ds-bot: provider %s showed %s under concurrency %d; pacing concurrent streams to %d until healthy',
         state.provider,
         kind,
@@ -201,6 +273,9 @@ export function install(rt) {
   }
 
   const nextWithAbort = (iterator, signal) => {
+    if (signal === undefined) {
+      return iterator.next().then(result => ({ aborted: false, result }))
+    }
     if (signal.aborted) return Promise.resolve({ aborted: true })
     return new Promise((resolve, reject) => {
       const onAbort = () => resolve({ aborted: true })
@@ -221,25 +296,29 @@ export function install(rt) {
   ctx.on?.('llm/stream', function gateSharedProvider(options, next) {
     const provider = typeof options?.provider === 'string' ? options.provider.trim() : ''
     if (provider === '' || rt.isLocalAgentRoute?.(provider) === true) return next()
-    const signal = options.signal ? AbortSignal.any([options.signal, lifetime.signal]) : lifetime.signal
+    // Follow only the turn's own AbortSignal so in-place plugin reloads never abort
+    // live DSH turns that the replacement runtime adopts.
+    const signal = options.signal
     const state = stateOf(provider)
     const classification = classifyRequest(rt, options)
 
     return (async function* gatedStream() {
-      if (signal.aborted) {
+      if (signal?.aborted) {
         yield abortedChunk('Request aborted before provider dispatch')
         return
       }
-      const entry = await acquire(state, classification, signal)
-      if (entry === undefined) {
-        yield abortedChunk('Request aborted while waiting for provider capacity')
-        return
-      }
+      const slot = { entry: undefined }
       let iterator
       let completed = false
       let recorded = false
       try {
-        rt.noteProviderStreamDispatch?.(rt.originalSessionId?.(options) ?? options?.sessionId)
+        await acquire(state, classification, signal, slot)
+        const entry = slot.entry
+        if (entry === undefined || signal?.aborted) {
+          yield abortedChunk('Request aborted while waiting for provider capacity')
+          return
+        }
+        store.activeRt?.noteProviderStreamDispatch?.(classification.logicalSessionId)
         const inner = next()
         iterator = inner[Symbol.asyncIterator]()
         while (true) {
@@ -269,9 +348,9 @@ export function install(rt) {
           yield value
         }
       } catch (error) {
-        if (!signal.aborted && !recorded) {
+        if (!signal?.aborted && !recorded && slot.entry !== undefined) {
           recorded = true
-          recordFailure(state, entry, error?.failure ?? error)
+          recordFailure(state, slot.entry, error?.failure ?? error)
         }
         throw error
       } finally {
@@ -282,10 +361,14 @@ export function install(rt) {
             void Promise.resolve(iterator.return?.(undefined)).catch(() => {})
           } catch {}
         }
-        state.active.delete(entry)
-        state.inFlight = Math.max(0, state.inFlight - 1)
-        if (entry.isResume) state.resumeInFlight = Math.max(0, state.resumeInFlight - 1)
-        drain(state)
+        if (slot.entry !== undefined) {
+          const entry = slot.entry
+          slot.entry = undefined
+          state.active.delete(entry)
+          state.inFlight = Math.max(0, state.inFlight - 1)
+          if (entry.isResume) state.resumeInFlight = Math.max(0, state.resumeInFlight - 1)
+          drain(state)
+        }
       }
     })()
   })
@@ -306,17 +389,9 @@ export function install(rt) {
   }
 
   ctx.effect?.(() => () => {
-    lifetime.abort(new Error('ds-bot provider gate disposed'))
-    for (const state of providers.values()) {
-      for (const waiter of state.queue.splice(0)) {
-        waiter.cleanup()
-        waiter.resolve(undefined)
-      }
-      state.active.clear()
-      state.inFlight = 0
-      state.resumeInFlight = 0
-    }
-    providers.clear()
+    // Keep active entries, queued waiters, and congestion limits intact in the host store so
+    // an in-place plugin reload hands off seamlessly without bursting queued streams.
+    if (store.activeRt === rt) store.activeRt = undefined
   }, 'ds-bot: provider concurrency gate')
 
   Object.assign(rt, { providerGateSnapshot })

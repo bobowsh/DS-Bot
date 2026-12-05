@@ -8,9 +8,10 @@ import * as branding from './src/host/branding.js'
 import * as telemetry from './src/host/telemetry.js'
 import * as store from './src/host/store.js'
 import * as sessionRecovery from './src/host/session-recovery.js'
-import * as providerGate from './src/host/provider-gate.js'
+import * as sessionLifecycle from './src/host/session-lifecycle.js'
 import * as contextRuntime from './src/host/context-runtime.js'
-import * as coordination from './src/host/coordination.js'
+import * as coordinationDb from './src/host/coordination-db.js'
+import * as dshAdapter from './src/host/dsh-adapter.js'
 import * as models from './src/host/models.js'
 import * as providers from './src/host/providers.js'
 import * as chatgpt from './src/host/chatgpt.js'
@@ -19,7 +20,7 @@ import * as turns from './src/host/turns.js'
 import * as steer from './src/host/steer.js'
 import * as handoffs from './src/host/handoffs.js'
 import * as requests from './src/host/requests.js'
-import * as groupProcess from './src/host/group-process.js'
+import * as sessionPool from './src/host/session-pool.js'
 import * as delivery from './src/host/delivery.js'
 import * as roster from './src/host/roster.js'
 import * as folders from './src/host/folders.js'
@@ -54,6 +55,7 @@ import * as capabilities from './src/host/capabilities.js'
 import * as plugins from './src/host/plugins/index.js'
 import * as learning from './src/host/learning.js'
 import * as schedules from './src/host/schedules.js'
+import * as providerGate from './src/host/provider-gate.js'
 import * as usage from './src/host/usage.js'
 import * as update from './src/host/update.js'
 import * as releaseNotes from './src/host/release-notes.js'
@@ -61,7 +63,6 @@ import * as dshUpdate from './src/host/dsh-update.js'
 import * as thinking from './src/host/thinking.js'
 import * as phone from './src/host/phone.js'
 import * as channel from './src/host/channel.js'
-import * as workspaceBranch from './src/host/workspace-branch.js'
 import * as remote from './src/host/remote.js'
 import * as mobile from './src/host/mobile.js'
 import * as feed from './src/host/feed.js'
@@ -77,34 +78,26 @@ import * as externalApi from './src/host/api/index.js'
 import * as officeSkills from './src/host/office-skills.js'
 import * as goalSkills from './src/host/goal-skills.js'
 import * as maintenanceSkills from './src/host/maintenance-skills.js'
-import * as factorySeed from './src/host/factory-seed.js'
-import * as autoImport from './src/host/auto-import.js'
 import * as issueReport from './src/host/issue-report.js'
 import * as manualSkills from './src/host/manual-skills.js'
 import * as localAgents from './src/host/local-agents/index.js'
 import { installBotCodeMode } from './src/host/bot-code-mode.js'
 import * as deepseekServices from './src/host/deepseek-services.js'
+import * as mentions from './src/host/mentions.js'
 
 export { COLORS } from './src/host/constants.js'
 export { defineBotPlugin, defineBrowserProvider } from './src/host/plugins/sdk.js'
 
-// Written out here rather than re-exported from entry.js: the tests read this list out of
-// index.js by name to check that a service the tools reach for is declared (test/fake-ctx.js),
-// and a re-export leaves nothing to read. entry.js is the plugin entry's copy for DSH.
-//
-// The filesystem service is not in it: the tools that use it take it with ctx.get?.('fs')
-// and say so when the host has none, so a host without it still loads the plugin.
-export const name = 'ds-bot'
-export const inject = ['llm', 'tools', 'systemPrompt', 'sessionController', 'sessions', 'sessionTitle', 'workspaceRegistry', 'connection', 'fs']
+export { name, inject } from './src/host/entry.js'
 
 // Each module's install(rt) registers its listeners, tools, and effects, and puts on `rt`
 // the functions other modules call; they call them through `rt` at run time, never during
 // install. Listeners run and tools are listed in registration order, so this order holds:
-// usage meters model requests after every listener that rewrites them. privacy checks a
-// call before the hooks of tools do, so a closed call never reaches a card they show.
+// store → contextRuntime → coordinationDb → ledger → dshAdapter come first so every
+// module sees `rt.coordDb` and the unified D1–D4 adapter; usage meters model requests
+// after every listener that rewrites them; privacy checks a call before tools do;
 // extraFolders answers an approval ahead of approvals, which would show it to the user.
-
-const MODULES = [diagnostics, branding, store, sessionRecovery, contextRuntime, ledger, coordination, models, providers, permissions, turns, steer, handoffs, requests, groupProcess, delivery, roster, folders, privacy, agents, prompt, timeContext, tools, issueReport, deepseekServices, chatIndex, groups, goals, agentCommands, tasks, approvals, extraFolders, resume, memory, parts, botTasks, changes, images, avatarLibrary, appearance, providerGate, secrets, connectors, capabilities, plugins, learning, schedules, browser, browserPlugins, computer, inbox, usage, update, releaseNotes, dshUpdate, telemetry, thinking, mobile, sessionControls, feed, fonts, sessionFollow, jobs, workspacePanel, engineSettings, messageFeedback, phone, im, externalApi, channel, remote, officeSkills, goalSkills, maintenanceSkills, manualSkills, factorySeed, autoImport, localAgents, workspaceBranch]
+const MODULES = [diagnostics, branding, store, sessionRecovery, sessionLifecycle, contextRuntime, coordinationDb, ledger, mentions, dshAdapter, models, providers, permissions, turns, steer, handoffs, requests, sessionPool, delivery, roster, folders, privacy, agents, prompt, timeContext, tools, issueReport, deepseekServices, chatIndex, groups, goals, agentCommands, tasks, approvals, extraFolders, resume, memory, parts, botTasks, changes, images, avatarLibrary, appearance, secrets, connectors, capabilities, plugins, learning, schedules, browser, browserPlugins, computer, inbox, chatgpt, providerGate, usage, update, releaseNotes, dshUpdate, telemetry, thinking, mobile, sessionControls, feed, fonts, sessionFollow, jobs, workspacePanel, engineSettings, messageFeedback, phone, im, externalApi, channel, remote, officeSkills, goalSkills, maintenanceSkills, manualSkills, localAgents]
 
 export function apply(ctx, config = {}) {
   ctx.effect(() => installSocketTosGuard(), 'ds-bot: socket type of service')
@@ -131,7 +124,7 @@ export function createRuntime(ctx, config = {}, codeMode) {
       mainRole: config.mainRole ?? 'Chief of Staff',
     },
   }
-  for (const module of [...MODULES, chatgpt]) module.install(rt)
+  for (const module of MODULES) module.install(rt)
   if (codeMode !== undefined) installBotCodeMode(rt, codeMode)
   rt.installed = true
   // A live Agent can be scoped before the last module has added its tools (the memory
@@ -141,6 +134,6 @@ export function createRuntime(ctx, config = {}, codeMode) {
   // keeps the turns and child agents it had, while this runtime starts with empty
   // maps. Adopt them now, so Stop, the group view and a late child settle still see
   // the work. A fresh start has nothing to adopt.
-  void rt.adoptLiveWork?.().catch(error => rt.warn?.('ds-bot: adopting the work still running failed: %s', error))
+  void rt.adoptLiveWork?.({ lazy: true }).catch(error => rt.warn?.('ds-bot: adopting the work still running failed: %s', error))
   return rt
 }

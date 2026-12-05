@@ -1,5 +1,5 @@
 import { ACCENT_INKS, INKS, isHex, luminance } from './inks.js'
-import { SHAPES, markupCache, maskCache } from './characters.js'
+import { SHAPES, markupCache, maskCache, bumpShapeRevision } from './characters.js'
 import { createSource } from './sources.js'
 import { BASE_KEYS, cleanTheme, contrast, READABLE, THEME_KEYS, USER_THEME } from '../shared/appearance.js'
 import { FONT_RANGES, FONT_ROUTE, REPLY_FACES, REPLY_FAMILY } from '../shared/reply-fonts.js'
@@ -17,7 +17,7 @@ import { FONT_RANGES, FONT_ROUTE, REPLY_FACES, REPLY_FAMILY } from '../shared/re
 // too. Code keeps its own family, and a text font the user set in Settings still wins.
 const fontFace = ({ file, style, weight, range }) => `@font-face{font-family:"${REPLY_FAMILY}";src:url(${FONT_ROUTE}/${file}) format("woff2");font-style:${style};font-weight:${weight};font-display:swap;unicode-range:${FONT_RANGES[range]}}`
 export const SERIF_REPLIES = `${REPLY_FACES.map(fontFace).join('\n')}
-.bt-look-bot,.bt-model-dock .bt-bubble,.bt-bubble [class*="_markdown"],.bt-bubble [class*="_markdown"] :is(h1,h2,h3,h4,h5,h6,th,td){font-family:var(--dsh-font-family-text,"${REPLY_FAMILY}","Source Han Serif SC","Noto Serif CJK SC","Songti SC"),var(--dsh-font-family-text-default,sans-serif)}`
+.bt-look-bot,.bt-model-dock .bt-bubble,.bt-bubble .bt-md,.bt-bubble .bt-md :is(h1,h2,h3,h4,h5,h6,th,td){font-family:var(--bt-reply-font,"${REPLY_FAMILY}","Source Han Serif SC","Noto Serif CJK SC","Songti SC"),var(--bt-reply-font-default,sans-serif)}`
 const THEMES = {
   deepseek: {
     label: 'DeepSeek',
@@ -265,6 +265,7 @@ export function registerShape(id, shape) {
   const refresh = () => {
     markupCache.clear()
     maskCache.clear()
+    bumpShapeRevision()
     registry.set(value => value + 1)
   }
   refresh()
@@ -306,9 +307,7 @@ export function themesOf(prefs) {
 export const MESSAGE_WIDTH = { min: 50, max: 100, step: 5 }
 const percent = (value, initial) => (Number.isInteger(value) && value >= MESSAGE_WIDTH.min && value <= MESSAGE_WIDTH.max ? value : initial)
 export const layoutOf = prefs => (prefs?.layout === 'flat' ? 'flat' : 'bubble')
-// `thinkingShown` moved to work-details.js in this branch, where it also takes the work
-// mode; the upstream copy here would shadow nothing and drift from it.
-export const thinkingShown = prefs => prefs?.thinking === true
 export const effectsOf = prefs => (prefs?.effects === 'reduced' || prefs?.effects === 'off' ? prefs.effects : 'full')
+export const thinkingShown = prefs => prefs?.thinking === true
 export const widthOf = prefs => percent(prefs?.width, 80)
 export const flatWidthOf = prefs => percent(prefs?.flatWidth, 100)

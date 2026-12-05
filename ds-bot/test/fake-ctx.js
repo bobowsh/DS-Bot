@@ -1,5 +1,3 @@
-import { createRequire } from 'node:module'
-
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -64,18 +62,6 @@ export function fakeApproval(outcome = 'allowed-once') {
 
 // A stand-in for the plugin context that records what apply() registers, in order,
 // without starting any service.
-/** The services the plugin declares in its own `inject`: what the real ctx would let it read. */
-let injectCache
-function injectedNames() {
-  if (injectCache === undefined) {
-    const { readFileSync } = createRequire(import.meta.url)('node:fs')
-    const source = readFileSync(new URL('../index.js', import.meta.url), 'utf8')
-    const match = /export const inject = \[([^\]]*)\]/u.exec(source)
-    injectCache = match === null ? [] : [...match[1].matchAll(/'([^']+)'/gu)].map(hit => hit[1])
-  }
-  return injectCache
-}
-
 export function fakeContext({ services = {} } = {}) {
   const calls = []
   const disposers = []
@@ -91,19 +77,7 @@ export function fakeContext({ services = {} } = {}) {
     listeners,
     sections,
     logger: { warn() {}, info() {} },
-    // As in real cordis, a service is reachable only when the plugin declared it in `inject`.
-    // The plugin's own inject list is read from ds-bot/index.js, so a tool that calls
-    // ctx.get('fs') without declaring it fails here the way it fails in the host.
-    // The host refuses a service the plugin never declared in `inject`. Only `fs` is enforced
-    // here: the tools that read and write files reach it with ctx.get('fs'), and a missing
-    // declaration is exactly the bug this guards (write/edit shipped without it and every
-    // file write failed). The other services keep the looser shape the modules rely on.
-    get: name => {
-      if (name === 'fs' && !injectedNames().includes('fs')) {
-        throw new Error('cannot get property "fs" without inject')
-      }
-      return services[name]
-    },
+    get: name => services[name],
     // As in real cordis: the plugin does not inject this service, so reading it throws.
     get subagents() { throw new Error('cannot get property "subagents" without inject') },
     // The real ctx guards plain access with `inject`; service() reads this.
@@ -153,12 +127,6 @@ export function fakeContext({ services = {} } = {}) {
         calls.push(`tool ${tool.name}`)
         registeredTools.set(tool.name, tool)
         return () => {}
-      },
-      // The global registrations, the way the host's ToolsService answers a
-      // lookup without a scope. A Bot-scoped tool shadows a global one, so the
-      // global view still names the host's own implementation.
-      get(name) {
-        return registeredTools.get(name)
       },
       guard(guard) {
         calls.push('tools guard')

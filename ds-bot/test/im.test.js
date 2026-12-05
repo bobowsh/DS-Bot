@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { fork } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -155,7 +156,12 @@ async function start({ platform = 'telegram', adapter, seed, home, services = {}
   return { ctx, rt, home, fake, prompts, agents, agentOf, emitEvent, fireApprovals, imTurn, close, stop, flush, platform }
 }
 
-const FIELDS = { telegram: { token: 'tok-1234' }, dingtalk: { clientId: 'cli-1', clientSecret: 'sec-1234' } }
+const FIELDS = {
+  telegram: { token: 'tok-1234' },
+  dingtalk: { clientId: 'cli-1', clientSecret: 'sec-1234' },
+  feishu: { domain: 'feishu', appId: 'app-1', appSecret: 'sec-1' },
+  qq: { appId: '1020', appSecret: 'sec-1' },
+}
 const add = (s, fields = FIELDS[s.platform]) => s.rt.imEndpoint('im-add', { platform: s.platform, botId: 'a', fields })
 const dm = (s, senderId, text, extra = {}) => s.fake.handlers.onMessage({
   chat: { key: `dm-${senderId}`, kind: 'direct', title: senderId }, sender: { id: senderId, name: `User ${senderId}` }, text, ...extra,
@@ -961,6 +967,38 @@ test('a pending secret request sends text without buttons', async (t) => {
   const card = s.fake.sent.at(-1)
   assert.match(card.text, /MY_KEY/)
   assert.equal(card.buttons, undefined)
+})
+
+test('a group secret request sends only a generic waiting line to IM', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { one } = await pairedConn(s)
+  one.chats.g1 = { kind: 'group', title: 'G1', target: { roomId: 'r1' }, at: 1 }
+  const room = s.rt.roomOf('r1')
+  room.sessions = { a: 'member-a' }
+  s.rt.groupOwners.set('member-a', { botId: 'a', roomId: 'r1' })
+  await s.rt.save()
+  await dm(s, 'u1', 'private hello')
+  s.imTurn('a')
+  await gm(s, 'u1', 'work in the group')
+  s.imTurn('r1')
+  s.fake.sent.length = 0
+  const name = 'GROUP_TEST_KEY'
+  const purpose = 'private group test purpose'
+  const value = randomUUID()
+  const ask = s.rt.teamTools.find(tool => tool.name === 'request_secret')
+  assert.match(await ask.execute({ name, purpose }, { agent: { id: 'member-a' }, concludeTurn() {} }), /wait/i)
+  const [request] = s.rt.state.secretRequests.a
+  await s.rt.imWhenIdle()
+  assert.deepEqual(s.fake.sent.map(entry => entry.chat.key), ['g1'])
+  assert.match(s.fake.sent[0].text, /wait/i)
+
+  const settled = await s.rt.secretEndpoint('secret-set', { requestId: request.id, value })
+  assert.equal(settled.name, name)
+  await s.rt.imWhenIdle()
+  const groupOutput = JSON.stringify([s.fake.sent, room.log, s.agentOf('member-a').lastFollowup])
+  for (const detail of [name, purpose, value]) assert.equal(groupOutput.includes(detail), false, 'group output exposed a private request detail')
+  assert.equal(s.agentOf('a').lastFollowup, undefined)
 })
 
 test('a read-only host runs no adapter; becoming writable starts it', async (t) => {
@@ -2093,6 +2131,31 @@ test('numbered group answers keep the mention gate and resume the asking member'
   assert.equal(s.rt.roomHasImOrigin('r1'), true)
 })
 
+test('group question and view cards omit vault inputs before room and IM delivery', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { one } = await pairedConn(s)
+  one.chats.g1 = { kind: 'group', target: { roomId: 'r1' }, at: 1 }
+  const room = s.rt.roomOf('r1')
+  room.sessions = { b: 'member-b' }
+  s.rt.groupOwners.set('member-b', { botId: 'b', roomId: 'r1' })
+  await s.rt.save()
+  await s.rt.secretEndpoint('secret-set', { name: 'PRIVATE_KEY', value: 'synthetic vault value', purpose: 'private vault purpose' })
+  await s.rt.secretEndpoint('secret-set', { name: 'SECOND_KEY', value: 'second synthetic value', purpose: 'options' })
+  await gm(s, 'u1', 'ask')
+  s.imTurn('r1')
+  const execute = (name, args) => s.rt.teamTools.find(tool => tool.name === name).execute(args, { agent: { id: 'member-b' }, concludeTurn() {} })
+  await execute('show_view', { title: 'View PRIVATE_KEY', view: { type: 'metric', label: 'Status', value: 'private vault purpose' } })
+  await execute('ask_user', { question: 'Choose PRIVATE_KEY', options: [{ label: 'private vault purpose' }, { label: 'Other' }] })
+  await s.flush()
+  assert.equal(s.rt.state.questions['member-b']?.options.length, 2)
+  for (const surface of [room.log, s.fake.sent, s.rt.state.questions['member-b']]) {
+    const projection = JSON.stringify(surface)
+    assert.match(projection, /\[secret\]/)
+    assert.doesNotMatch(projection, /PRIVATE_KEY|private vault purpose/)
+  }
+})
+
 for (const result of ['calculated total: 431', '', undefined]) {
   test(`reply origin: #2033 a real background job settled within its IM turn keeps the reply (${result === undefined ? 'failed' : result === '' ? 'empty' : 'output'})`, async (t) => {
     const jobsCtx = new Context()
@@ -2282,6 +2345,153 @@ test('reply origin: a Web turn does not reach IM', async (t) => {
   s.emitEvent('a', 'assistant/message', { message: { content: [{ type: 'text', text: 'answer to the browser' }] } })
   await s.flush()
   assert.equal(s.fake.sent.length, 0)
+})
+
+test('reply origin: alternating desktop and Feishu private turns only sends Feishu replies', async (t) => {
+  const s = await start({ platform: 'feishu' })
+  t.after(s.stop)
+  await pairedConn(s)
+  const warnings = []
+  s.rt.warn = (...args) => warnings.push(args)
+  for (const turn of [1, 2, 3, 4]) {
+    const desktop = turn % 2 === 1
+    if (!desktop) await dm(s, 'u1', 'Feishu prompt', { messageId: `feishu-${turn}` })
+    const rpcId = desktop ? String(1_790_000_000_000 + turn) : s.prompts.at(-1).requestId
+    s.emitEvent('a', 'turn/start', { turn })
+    s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId } })
+    s.emitEvent('a', 'assistant/message', { turn, message: { content: [{ type: 'text', text: `reply ${turn}` }] } })
+    s.emitEvent('a', 'turn/end', { turn, reason: { kind: 'completed' } })
+  }
+  await s.rt.imWhenIdle()
+  assert.deepEqual(s.fake.sent.map(entry => [entry.chat.key, entry.text]), [['dm-u1', 'reply 2'], ['dm-u1', 'reply 4']])
+  assert.deepEqual(warnings, [])
+})
+
+test('QQ coalesces consecutive bot text blocks and still filters bot-triggered silent blocks (#2488)', async (t) => {
+  const s = await start({ platform: 'qq' })
+  t.after(s.stop)
+  await pairedConn(s)
+  await dm(s, 'u1', 'make a pdf')
+  const requestId = s.prompts.at(-1).requestId
+  s.emitEvent('a', 'turn/start', { turn: 1 })
+  s.emitEvent('a', 'user/message', { source: { kind: 'bot', role: 'continue' }, content: [{ type: 'text', text: 'continue' }] })
+  s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: requestId }, content: [{ type: 'text', text: 'from the chat' }] })
+  s.emitEvent('a', 'assistant/message', {
+    turn: 1,
+    message: {
+      content: [
+        { type: 'text', text: 'Checking the environment' },
+        { type: 'text', text: '[PASS]' },
+        { type: 'text', text: 'Compiling the document' },
+        { type: 'text', text: 'Done: report.pdf' },
+      ],
+    },
+  })
+  await s.rt.imWhenIdle()
+  assert.deepEqual(s.fake.sent.map(entry => [entry.chat.key, entry.text]), [[
+    'dm-u1',
+    'Checking the environment\n\nCompiling the document\n\nDone: report.pdf',
+  ]])
+})
+
+
+test('QQ keeps silent-looking text when the Bot reply is addressed to the user (#2488)', async (t) => {
+  const s = await start({ platform: 'qq' })
+  t.after(s.stop)
+  await pairedConn(s)
+  await dm(s, 'u1', 'status')
+  const requestId = s.prompts.at(-1).requestId
+  s.emitEvent('a', 'turn/start', { turn: 1 })
+  s.emitEvent('a', 'user/message', { source: { kind: 'bot', role: 'request', audience: 'user' }, content: [{ type: 'text', text: 'answer the user' }] })
+  s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: requestId }, content: [{ type: 'text', text: 'status' }] })
+  s.emitEvent('a', 'assistant/message', {
+    turn: 1,
+    message: { content: [{ type: 'text', text: 'Pass' }, { type: 'text', text: '(done)' }] },
+  })
+  await s.rt.imWhenIdle()
+  assert.deepEqual(s.fake.sent.map(entry => [entry.chat.key, entry.text]), [['dm-u1', 'Pass\n\n(done)']])
+})
+
+test('non-QQ platforms keep filtering bot-triggered silent text regardless of the audience hint (#2488)', async (t) => {
+  // The audience relaxation is a QQ-only quota adaptation. On every other
+  // platform a Bot-triggered turn keeps the exact pre-existing behavior: silent
+  // progress text never reaches IM even when the triggering message names the
+  // user as its audience.
+  for (const platform of ['telegram', 'feishu']) {
+    const s = await start({ platform })
+    t.after(s.stop)
+    await pairedConn(s)
+    await dm(s, 'u1', 'status')
+    const requestId = s.prompts.at(-1).requestId
+    s.emitEvent('a', 'turn/start', { turn: 1 })
+    s.emitEvent('a', 'user/message', { source: { kind: 'bot', role: 'request', audience: 'user' }, content: [{ type: 'text', text: 'answer the user' }] })
+    s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: requestId }, content: [{ type: 'text', text: 'status' }] })
+    s.emitEvent('a', 'assistant/message', {
+      turn: 1,
+      message: { content: [{ type: 'text', text: '[PASS]' }, { type: 'text', text: 'Here is your report' }] },
+    })
+    await s.rt.imWhenIdle()
+    assert.deepEqual(s.fake.sent.map(entry => [entry.chat.key, entry.text]), [['dm-u1', 'Here is your report']], `${platform} must drop silent text from a bot-triggered turn`)
+    await s.close()
+  }
+
+  // And on QQ the same input keeps the audience-relaxed behavior.
+  const s = await start({ platform: 'qq' })
+  t.after(s.stop)
+  await pairedConn(s)
+  await dm(s, 'u1', 'status')
+  const requestId = s.prompts.at(-1).requestId
+  s.emitEvent('a', 'turn/start', { turn: 1 })
+  s.emitEvent('a', 'user/message', { source: { kind: 'bot', role: 'request', audience: 'user' }, content: [{ type: 'text', text: 'answer the user' }] })
+  s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: requestId }, content: [{ type: 'text', text: 'status' }] })
+  s.emitEvent('a', 'assistant/message', {
+    turn: 1,
+    message: { content: [{ type: 'text', text: '[PASS]' }, { type: 'text', text: 'Here is your report' }] },
+  })
+  await s.rt.imWhenIdle()
+  assert.deepEqual(s.fake.sent.map(entry => [entry.chat.key, entry.text]), [['dm-u1', '[PASS]\n\nHere is your report']], 'QQ keeps user-audience text')
+})
+
+test('reply origin: an unregistered Feishu request after a desktop turn is withheld and diagnosed once', async (t) => {
+  const s = await start({ platform: 'feishu' })
+  t.after(s.stop)
+  await pairedConn(s)
+  const warnings = []
+  s.rt.warn = (...args) => warnings.push(args)
+  s.emitEvent('a', 'turn/start', { turn: 1 })
+  s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: '1790000000001' } })
+  s.emitEvent('a', 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: 'desktop answer' }] } })
+  s.emitEvent('a', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  assert.deepEqual(warnings, [], 'desktop output has no expected IM destination')
+
+  s.emitEvent('a', 'turn/start', { turn: 2 })
+  s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: 'im:feishu:private-transport-id' } })
+  assert.deepEqual(warnings, [], 'warn only when there is output to withhold')
+  for (const text of ['private body one', 'private body two']) {
+    s.emitEvent('a', 'assistant/message', { turn: 2, message: { content: [{ type: 'text', text }] } })
+  }
+  await s.rt.imWhenIdle()
+  assert.deepEqual(s.fake.sent, [], 'never guess a chat from an unregistered request')
+  assert.deepEqual(warnings, [
+    ['ds-bot: IM reply withheld: %s (session=%s turn=%s source=%s)', 'unknown IM request', 'a', 2, 'feishu'],
+  ])
+})
+
+test('reply origin: an unpaired Feishu origin is diagnosed without sending', async (t) => {
+  const s = await start({ platform: 'feishu' })
+  t.after(s.stop)
+  const { one } = await pairedConn(s)
+  const warnings = []
+  s.rt.warn = (...args) => warnings.push(args)
+  await dm(s, 'u1', 'Feishu prompt')
+  s.imTurn('a')
+  one.paired = []
+  s.emitEvent('a', 'assistant/message', { message: { content: [{ type: 'text', text: 'private reply' }] } })
+  await s.rt.imWhenIdle()
+  assert.deepEqual(s.fake.sent, [])
+  assert.deepEqual(warnings, [
+    ['ds-bot: IM reply withheld: %s (session=%s turn=%s source=%s)', 'IM origin is no longer routable', 'a', 1, 'feishu'],
+  ])
 })
 
 test('API turns cannot acquire an IM origin from input arriving during their output', async t => {
@@ -2732,8 +2942,8 @@ test('reply origin: withheld mixed output warns once per turn without message co
   assert.deepEqual(warnings, [], 'ordinary non-IM output does not warn')
   for (let turn = 0; turn < 2; turn++) {
     await dm(s, 'u1', 'hi')
-    if (turn === 0) s.imTurn('a')
-    else s.emitEvent('a', 'turn/start', {})
+    s.emitEvent('a', 'turn/start', { turn: turn + 1 })
+    if (turn === 0) s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: s.prompts.at(-1).requestId } })
     s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: 'im:telegram:unknown' } })
     if (turn === 1) s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: s.prompts.at(-1).requestId } })
     assert.equal(warnings.length, turn, 'no warning before output is withheld')
@@ -2750,10 +2960,8 @@ test('reply origin: withheld mixed output warns once per turn without message co
     s.emitEvent('a', 'turn/end', {})
   }
   assert.equal(s.fake.sent.length, 0)
-  assert.deepEqual(warnings, [
-    ['ds-bot: IM reply withheld: turn origin was dropped or mixed'],
-    ['ds-bot: IM reply withheld: turn origin was dropped or mixed'],
-  ])
+  assert.deepEqual(warnings, [1, 2].map(turn =>
+    ['ds-bot: IM reply withheld: %s (session=%s turn=%s source=%s)', 'unknown IM request', 'a', turn, 'telegram']))
 })
 
 test('reply origin: an unknown IM rpcId still withdraws a live origin and warns on output', async (t) => {
@@ -2768,7 +2976,9 @@ test('reply origin: an unknown IM rpcId still withdraws a live origin and warns 
   s.emitEvent('a', 'assistant/message', { message: { content: [{ type: 'text', text: 'withheld' }] } })
   await s.flush()
   assert.equal(s.fake.sent.length, 0)
-  assert.deepEqual(warnings, [['ds-bot: IM reply withheld: turn origin was dropped or mixed']])
+  assert.deepEqual(warnings, [
+    ['ds-bot: IM reply withheld: %s (session=%s turn=%s source=%s)', 'unknown IM request', 'a', 1, 'telegram'],
+  ])
 })
 
 test('reply origin: group redelivery keeps the chat and mixed group output warns once', async (t) => {
@@ -2791,7 +3001,9 @@ test('reply origin: group redelivery keeps the chat and mixed group output warns
   for (let reply = 0; reply < 2; reply++) s.rt.logRoom(s.rt.roomOf('r1'), { who: 'Writer', botId: 'b', text: 'withheld' })
   await s.flush()
   assert.equal(s.fake.sent.length, 1)
-  assert.deepEqual(warnings, [['ds-bot: IM reply withheld: turn origin was dropped or mixed']])
+  assert.deepEqual(warnings, [
+    ['ds-bot: IM reply withheld: %s (session=%s turn=%s source=%s)', 'unknown IM request', 'r1', 1, 'telegram'],
+  ])
 })
 
 test('reply origin: consumed IM rpcIds are bounded and an evicted id fails closed', async (t) => {
@@ -3291,6 +3503,34 @@ test('a retrying send shows a retrying status before the budget runs out', async
   )
   assert.equal(s.fake.sent.filter(job => job.text === 'slow').length, 2)
   assert.equal(s.rt.imStatusView()[conn.id].state, 'ready')
+})
+
+test('explicit permanent: false on a 4xx error is retried while unclassified 4xx stays permanent', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const conn = await add(s)
+  const one = s.rt.state.im.connections[conn.id]
+  one.paired.push({ id: 'u1', name: 'U1', at: 1 })
+  await s.rt.save()
+  await dm(s, 'u1', 'hi')
+  s.imTurn('a')
+  s.fake.sent.length = 0
+  // Adapter explicitly marks HTTP 401 as transient (e.g. QQ post-refresh 401):
+  // failClass must honor permanent === false and let the send queue retry.
+  s.fake.fails.push(Object.assign(new Error('token expired'), { status: 401, permanent: false, retryAfter: 0.005 }))
+  s.emitEvent('a', 'assistant/message', { message: { content: [{ type: 'text', text: 'transient-401' }] } })
+  await waitFor(
+    () => s.fake.sent.filter(job => job.text === 'transient-401').length === 2 && s.rt.imStatusView()[conn.id]?.state === 'ready',
+    { label: 'permanent: false 401 is automatically retried and delivered' },
+  )
+  // An unclassified 401 (no explicit permanent flag) still falls back to permanent.
+  s.fake.fails.push(Object.assign(new Error('unclassified 401'), { status: 401 }))
+  s.emitEvent('a', 'assistant/message', { message: { content: [{ type: 'text', text: 'unclassified-401' }] } })
+  await waitFor(
+    () => s.rt.imStatusView()[conn.id]?.state === 'error',
+    { label: 'unclassified 401 enters error state without auto-retry' },
+  )
+  assert.equal(s.fake.sent.filter(job => job.text === 'unclassified-401').length, 1)
 })
 
 test('send recovery restores the adapter state, isolates chats, and keeps adapter errors visible', async (t) => {
@@ -4230,7 +4470,8 @@ test('fg-handoff: task-handoff notice before IM message does not break IM reply,
 
 test('IM /steer, /background, and platform messageId redelivery deduplication (#2077)', async (t) => {
   const s = await start()
-  t.after(s.stop)
+  let active = s
+  t.after(() => active.stop())
   const { one } = await pairedConn(s)
 
   // 1) /steer <text> sends with mode: 'steer'; bare /steer prints usage without prompting.
@@ -4252,24 +4493,12 @@ test('IM /steer, /background, and platform messageId redelivery deduplication (#
   await dm(s, 'u1', '?', { messageId: 'qq-msg-2' })
   assert.equal(s.prompts.length, 3, 'distinct platform messageId with identical text must still deliver')
 
-  // 3) /background calls moveForegroundToBackground explicitly with operationId, and redelivery
-  //    with the same messageId does NOT move a later turn OR another Bot after rebinding the chat.
-  const bgCalls = []
-  s.rt.moveForegroundToBackground = async ({ botId, operationId }) => {
-    bgCalls.push({ botId, operationId })
-    return { sessionId: `${botId}-new-${bgCalls.length}`, taskId: `k_im_bg_${bgCalls.length}`, moved: true }
-  }
+  // 3) /background & /bg are retired (#2808): respond with a helpful retirement notice without prompting.
+  const promptsBeforeBg = s.prompts.length
   await dm(s, 'u1', '/background', { messageId: 'im-bg-1' })
-  await dm(s, 'u1', '/bg', { messageId: 'im-bg-1' })
-  // Rebind chat from Bot 'a' to Bot 'b' and redeliver the exact same platform messageId -> MUST still dedup!
-  one.chats['dm-u1'].target = { botId: 'b' }
-  await dm(s, 'u1', '/bg', { messageId: 'im-bg-1' })
-  one.chats['dm-u1'].target = { botId: 'a' }
-  assert.equal(bgCalls.length, 1, 'redelivered /bg with same messageId must NOT move a second turn or another Bot after rebinding')
-  assert.equal(bgCalls[0].botId, 'a')
-  assert.ok(bgCalls[0].operationId?.includes('im-bg-1'), '/background must pass a stable operationId derived from platform messageId')
-  assert.equal(bgCalls[0].operationId?.includes(':bot:a:'), false, '/background operationId must NOT depend on current Bot binding')
-  assert.match(s.fake.sent.at(-1).text, /background/i)
+  await dm(s, 'u1', '/bg', { messageId: 'im-bg-2' })
+  assert.equal(s.prompts.length, promptsBeforeBg)
+  assert.match(s.fake.sent.at(-1).text, /retired|steer|queue/i)
 
   // 4) If origin persistence fails before sendUser (e.g. Weixin save failure), seenInboundIds is cleared so redelivery succeeds.
   const origPlatform = one.platform
@@ -4309,7 +4538,7 @@ test('IM /steer, /background, and platform messageId redelivery deduplication (#
   await s.rt.save()
   await s.close()
   const sRestart = await start({ home: s.home })
-  t.after(sRestart.stop)
+  active = sRestart
   await sRestart.rt.imEndpoint('im-retry', { id: one.id })
   // Populate DSH's durable session events on Bot 'a' with the earlier ordinary "1" prompt.
   const restartedAgent = sRestart.agentOf(sRestart.rt.chatOf('a'))
@@ -4863,17 +5092,17 @@ test('IM-origin post_to_group routes group approval and final report back to the
   assert.deepEqual(s.fake.sent, [], 'clicking approval button for dispatched group must not leak Chief Web turn')
 
   // 3) Scoped report and conflicting non-IM report guards on roomReportImOrigin.
-  s.rt.state.roomReports[reportId].ids = ['b']
+  const patchReport = (id, patch) => s.rt.coordDb.updateApiMeta(`room-report:${id}`, cur => ({ ...cur, ...patch }))
+  patchReport(reportId, { ids: ['b'] })
   assert.deepEqual(s.rt.roomReportImOrigin('r1', 'b'), { connId: one.id, chatKey: 'dm-u1', senderId: 'u1', binding: 'bot:a' })
   assert.equal(s.rt.roomReportImOrigin('r1', 'a'), undefined, 'scoped report must not route approvals for members outside report.ids')
-  delete s.rt.state.roomReports[reportId].ids
-  s.rt.state.roomReports['web-rep'] = { id: 'web-rep', roomId: 'r1', botId: 'a', name: 'Chief', status: 'tracking', fromSeq: 1, passed: [], failed: [], at: Date.now() }
+  patchReport(reportId, { ids: null })
+  s.rt.openRoomReportCall(room, { id: 'web-rep', botId: 'a', name: 'Chief', status: 'tracking', fromSeq: 1 })
   assert.equal(s.rt.roomReportImOrigin('r1', 'b'), undefined, 'mixed Web + IM reports must not expose an IM origin for approvals')
-  delete s.rt.state.roomReports['web-rep']
+  s.rt.dropRoomReport('web-rep')
 
   // 4) Group settles and delivers report to Chief -> Chief's summary routes back to dm-u1.
-  s.rt.state.roomReports[reportId].status = 'tracking'
-  s.rt.state.roomReports[reportId].fromSeq = 1
+  patchReport(reportId, { status: 'tracking', fromSeq: 1 })
   s.rt.roomRelayTaken('r1', postMsg.source.exchangeId)
   s.rt.logRoom(room, { who: 'Writer', botId: 'b', text: '部署已完成，服务健康。' })
   await s.rt.settleRoomReports('r1')
@@ -4910,14 +5139,14 @@ test('IM-bound group post_to_group fallback to Bot own chat after member removal
   await tool('post_to_group', { group: 'Lab', message: '@Tester 跑检查' }, 'gb')
   const postMsg = s.agentOf('r2').lastFollowup
   const reportId = postMsg.source.reportId
-  assert.equal(s.rt.state.roomReports[reportId].fromRoomId, 'r1')
-  assert.equal(s.rt.state.roomReports[reportId].imOrigin.binding, 'room:r1')
+  const reportWork = s.rt.coordDb.getWork(`room-report:${reportId}`)
+  assert.equal(reportWork?.meta?.fromRoomId, 'r1')
+  assert.equal(reportWork?.imOrigin?.binding, 'room:r1')
 
   // Writer is removed from r1 before Lab settles -> report falls back to Writer's own chat ('b').
   delete s.rt.roomOf('r1').sessions.b
   s.rt.roomOf('r1').members = ['a']
-  s.rt.state.roomReports[reportId].status = 'tracking'
-  s.rt.state.roomReports[reportId].fromSeq = 1
+  s.rt.coordDb.updateApiMeta(`room-report:${reportId}`, cur => ({ ...cur, status: 'tracking', fromSeq: 1 }))
   s.rt.roomRelayTaken('r2', postMsg.source.exchangeId)
   s.rt.logRoom(s.rt.roomOf('r2'), { who: 'Tester', botId: 'c', text: '检查通过。' })
   await s.rt.settleRoomReports('r2')
@@ -4980,36 +5209,58 @@ test('merged Web + IM delegate_work work stores mixed marker and drops IM origin
   s.emitEvent('a', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
 
   // Before Writer reads the first request, receive an unrelated Web assignment.
+  // In v2, dsh-adapter serializes 1 active claim per session on Writer ('b'), so the Web
+  // delegation stays isolated in its own SQLite work (with no IM origin) rather than
+  // coalescing into the IM work's inbox turn.
   s.emitEvent('a', 'turn/start', { turn: 2 })
   s.emitEvent('a', 'user/message', { source: { kind: 'user' }, content: [{ type: 'text', text: 'Web private check' }] })
   await tool('delegate_work', { to: 'Writer', goal: 'Web 私密内容' }, 'a')
   assert.ok(s.rt.workImOrigin(dispatchId)?.connId)
+  const webWork = s.rt.coordDb.listWorks({ botId: 'b', activeOnly: true, limit: 10 })
+    .find(w => w.workId !== dispatchId && w.kind !== 'foreground')
+  assert.ok(webWork, 'second Web delegation creates an isolated queued work in SQLite')
+  assert.equal(s.rt.workImOrigin(webWork.workId), undefined, 'Web work must not inherit the IM work origin')
+  assert.equal(s.agentOf('b').lastFollowup.source.exchangeId, dispatchId, 'v2 serializes 1 active claim per session on Writer')
   s.emitEvent('a', 'turn/end', { turn: 2, reason: { kind: 'completed' } })
 
-  // Reply to the Web assignment first. It must not inherit the other work's IM origin.
-  const mergedSent = s.agentOf('b').lastFollowup
-  const webId = mergedSent.source.exchangeId
+  // Finish the IM work on Writer first; fg:a immediately receives the completed IM result (#2695)
+  // while dsh-adapter dispatches the queued Web work to Writer.
+  s.emitEvent('b', 'turn/start', { turn: 1 })
+  s.emitEvent('b', 'user/message', { source: firstSent.source, content: firstSent.content })
+  s.emitEvent('b', 'assistant/message', { message: { content: [{ type: 'text', text: 'IM 状态正常' }] } })
+  s.emitEvent('b', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+  await waitFor(() => s.agentOf('b').lastFollowup?.source?.exchangeId === webWork.workId)
+  await waitFor(() => s.agentOf('a').lastFollowup?.source?.replyTo === dispatchId)
+  const imReply = s.agentOf('a').lastFollowup
+  s.emitEvent('a', 'turn/start', { turn: 3 })
+  s.emitEvent('a', 'user/message', { source: imReply.source, content: imReply.content })
+  s.emitEvent('a', 'assistant/message', { message: { content: [{ type: 'text', text: 'IM 状态正常已同步' }] } })
+  s.emitEvent('a', 'turn/end', { turn: 3, reason: { kind: 'completed' } })
+  const webSent = s.agentOf('b').lastFollowup
+  const webId = webSent.source.exchangeId
   assert.notEqual(webId, dispatchId)
   assert.equal(s.rt.workImOrigin(webId), undefined)
-  s.emitEvent('b', 'turn/start', { turn: 1 })
-  s.emitEvent('b', 'user/message', { source: mergedSent.source, content: mergedSent.content })
-  s.emitEvent('b', 'assistant/message', { message: { content: [{ type: 'text', text: '包含 Web 私密内容的合并答复' }] } })
-  s.emitEvent('b', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+  // Reply to the isolated Web assignment; fg:a receives the Web return (no IM origin).
+  s.emitEvent('b', 'turn/start', { turn: 2 })
+  s.emitEvent('b', 'user/message', { source: webSent.source, content: webSent.content })
+  s.emitEvent('b', 'assistant/message', { message: { content: [{ type: 'text', text: '包含 Web 私密内容的答复' }] } })
+  s.emitEvent('b', 'turn/end', { turn: 2, reason: { kind: 'completed' } })
   await waitFor(() => s.agentOf('a').lastFollowup?.source?.replyTo === webId)
-  const mixedReply = s.agentOf('a').lastFollowup
+  const webReply = s.agentOf('a').lastFollowup
   assert.equal(s.rt.imReplyOrigin(webId), undefined)
 
-  // 4) Even if the mixed reply coalesces into an active IM DM turn on Chief, dropOrigin prevents any leak to dm-u1.
+  // 4) Even if the Web reply coalesces into an active IM DM turn on Chief, dropOrigin prevents any leak to dm-u1.
   s.fake.sent.length = 0
   await dm(s, 'u1', '顺便问一下别的')
   const req2 = s.prompts.at(-1).requestId
-  s.emitEvent('a', 'turn/start', { turn: 3 })
+  s.emitEvent('a', 'turn/start', { turn: 4 })
   s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: req2 }, content: [{ type: 'text', text: '顺便问一下别的' }] })
-  s.emitEvent('a', 'user/message', { source: mixedReply.source, content: mixedReply.content })
+  s.emitEvent('a', 'user/message', { source: webReply.source, content: webReply.content })
   s.emitEvent('a', 'assistant/message', { message: { content: [{ type: 'text', text: '合并后的含私密回复' }] } })
-  s.emitEvent('a', 'turn/end', { turn: 3, reason: { kind: 'completed' } })
+  s.emitEvent('a', 'turn/end', { turn: 4, reason: { kind: 'completed' } })
   await s.flush()
-  assert.deepEqual(s.fake.sent, [], 'mixed-origin dispatch reply coalesced into an IM turn must drop origin and withhold IM send')
+  assert.deepEqual(s.fake.sent, [], 'Web/mixed-origin dispatch reply coalesced into an IM turn must drop origin and withhold IM send')
 })
 
 test('Web-initiated dispatch return coalesced into an active IM DM turn drops origin so Web result never leaks to IM (#1836)', async (t) => {
@@ -5067,11 +5318,19 @@ test('local Web input in a group taints pending IM-origin roomReport, and untain
   const reportId = postMsg.source.reportId
   // A one-way notice (`report_back: false`) from the SAME IM turn must NOT taint the earlier IM report,
   // and must never write callerOrigin into room Session event sources.
+  const readReport = (id) => {
+    const work = s.rt.coordDb.getWork(`room-report:${id}`)
+    if (!work || ['done', 'failed', 'stopped'].includes(work.status)) return undefined
+    const merged = { ...work.meta, ...work.apiMeta }
+    const mixed = merged.imOriginMixed === true
+    const rawOrigin = work.apiMeta?.imOrigin !== undefined ? work.apiMeta.imOrigin : (work.meta?.imOrigin !== undefined ? work.meta.imOrigin : work.imOrigin)
+    return { ...merged, imOrigin: mixed || rawOrigin === null ? undefined : rawOrigin, imOriginMixed: mixed ? true : undefined }
+  }
   await tool('post_to_group', { group: 'Ops', message: '@Writer 维护窗口提醒', report_back: false }, 'a')
   const sameImNotice = s.agentOf('r1').lastFollowup
   assert.equal(sameImNotice.source.callerOrigin, undefined)
   assert.equal(sameImNotice.source.imOrigin, undefined)
-  assert.deepEqual(s.rt.state.roomReports[reportId].imOrigin, { connId: one.id, chatKey: 'dm-u1', senderId: 'u1', binding: 'bot:a' })
+  assert.deepEqual(readReport(reportId)?.imOrigin, { connId: one.id, chatKey: 'dm-u1', senderId: 'u1', binding: 'bot:a' })
   s.rt.roomRelayTaken('r1', sameImNotice.source.exchangeId)
   s.emitEvent('a', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
   s.fake.sent.length = 0
@@ -5107,8 +5366,8 @@ test('local Web input in a group taints pending IM-origin roomReport, and untain
   // 3) Unrelated local Web post_to_group arrives in Ops -> taints the IM report's origin!
   await tool('post_to_group', { group: 'Ops', message: '@Writer 查本地私密账单', report_back: false }, 'a')
   const webPostMsg = s.agentOf('r1').lastFollowup
-  assert.equal(s.rt.state.roomReports[reportId].imOrigin, undefined)
-  assert.equal(s.rt.state.roomReports[reportId].imOriginMixed, true)
+  assert.equal(readReport(reportId)?.imOrigin, undefined)
+  assert.equal(readReport(reportId)?.imOriginMixed, true)
   assert.equal(s.rt.roomReportImOrigin('r1', 'b'), undefined, 'tainted report must stop routing approvals to IM')
 
   // Subsequent group task approval must NOT reach dm-u1 once the report is tainted.
@@ -5121,8 +5380,7 @@ test('local Web input in a group taints pending IM-origin roomReport, and untain
   // 4) When Ops finishes, deliverRoomReport stores { mixed: true } so Chief's reply never leaks mixed content to dm-u1.
   s.rt.botOf('b').tasks = []
   s.rt.taskOwners.delete('bt-deploy')
-  s.rt.state.roomReports[reportId].status = 'tracking'
-  s.rt.state.roomReports[reportId].fromSeq = 1
+  s.rt.coordDb.updateApiMeta(`room-report:${reportId}`, cur => ({ ...cur, status: 'tracking', fromSeq: 1 }))
   s.rt.roomRelayTaken('r1', postMsg.source.exchangeId)
   s.rt.roomRelayTaken('r1', webPostMsg.source.exchangeId)
   s.rt.logRoom(room, { who: 'Writer', botId: 'b', text: '部署完成，私密账单为 8888。' })
@@ -5145,12 +5403,12 @@ test('local Web input in a group taints pending IM-origin roomReport, and untain
   s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: req2 }, content: [{ type: 'text', text: '再让 Ops 群看下状态' }] })
   await tool('post_to_group', { group: 'Ops', message: '@Writer 看下状态' }, 'a')
   const lateReportId = s.agentOf('r1').lastFollowup.source.reportId
-  assert.equal(s.rt.state.roomReports[lateReportId].imOrigin, undefined)
-  assert.equal(s.rt.state.roomReports[lateReportId].imOriginMixed, true)
+  assert.equal(readReport(lateReportId)?.imOrigin, undefined)
+  assert.equal(readReport(lateReportId)?.imOriginMixed, true)
   assert.equal(s.rt.roomReportImOrigin('r1', 'b'), undefined)
   s.emitEvent('a', 'turn/end', { turn: 3, reason: { kind: 'completed' } })
   s.emitEvent('gb', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
-  delete s.rt.state.roomReports[lateReportId]
+  s.rt.dropRoomReport(lateReportId)
   s.rt.roomRelayTaken('r1', s.agentOf('r1').lastFollowup.source.exchangeId)
 
   // 6) A queued Web one-way post (no round running yet) followed immediately by an IM post_to_group
@@ -5162,8 +5420,8 @@ test('local Web input in a group taints pending IM-origin roomReport, and untain
   s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: req3 }, content: [{ type: 'text', text: '排队场景也问下 Ops' }] })
   await tool('post_to_group', { group: 'Ops', message: '@Writer IM 查询' }, 'a')
   const queuedMixId = s.agentOf('r1').lastFollowup.source.reportId
-  assert.equal(s.rt.state.roomReports[queuedMixId].imOrigin, undefined)
-  assert.equal(s.rt.state.roomReports[queuedMixId].imOriginMixed, true)
+  assert.equal(readReport(queuedMixId)?.imOrigin, undefined)
+  assert.equal(readReport(queuedMixId)?.imOriginMixed, true)
   assert.equal(s.rt.roomReportImOrigin('r1', 'b'), undefined)
   s.emitEvent('a', 'turn/end', { turn: 4, reason: { kind: 'completed' } })
 })
@@ -5225,6 +5483,41 @@ test('IM dispatch return or task-report coalesced into a non-IM Web/Bot turn nev
   s.emitEvent('a', 'turn/end', { turn: 4, reason: { kind: 'completed' } })
   await s.flush()
   assert.deepEqual(s.fake.sent.map(e => [e.chat.key, e.text]), [['dm-u1', '纯净的 IM 回报汇总']])
+})
+
+test('memory recall or time context before an IM dispatch return keeps the saved IM origin (#2928)', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { one } = await pairedConn(s)
+  one.chats['dm-u1'] = { kind: 'direct', title: 'U1', at: 1 }
+  await s.rt.save()
+  const origin = { connId: one.id, chatKey: 'dm-u1', senderId: 'u1', binding: 'bot:a' }
+  const recall = { kind: 'ds-bot-memory-recall', form: 'snapshot', epoch: 1, ids: ['m1'], sections: [] }
+  const clock = { kind: 'ds-bot-time-context', form: 'snapshot', sections: [] }
+  const reply = replyTo => ({ kind: 'bot', form: 'relay', role: 'reply', replyTo })
+  const turn = async (n, sources, text) => {
+    s.emitEvent('a', 'turn/start', { turn: n })
+    for (const source of sources) s.emitEvent('a', 'user/message', { source, content: [{ type: 'text', text: 'context' }] })
+    s.emitEvent('a', 'assistant/message', { message: { content: [{ type: 'text', text } ] } })
+    s.emitEvent('a', 'turn/end', { turn: n, reason: { kind: 'completed' } })
+    await s.flush()
+  }
+  for (const id of ['rep-recall', 'rep-clock', 'rep-after', 'rep-web']) s.rt.rememberImReplyOrigin(id, origin)
+  s.fake.sent.length = 0
+
+  await turn(1, [recall, reply('rep-recall')], 'after recall')
+  await turn(2, [clock, reply('rep-clock')], 'after clock')
+  await turn(3, [reply('rep-after'), recall], 'recall after')
+  assert.deepEqual(s.fake.sent.map(e => [e.chat.key, e.text]), [
+    ['dm-u1', 'after recall'],
+    ['dm-u1', 'after clock'],
+    ['dm-u1', 'recall after'],
+  ])
+
+  // Context prefixes must not hide a Web turn's non-IM start from a later IM return.
+  s.fake.sent.length = 0
+  await turn(4, [recall, { kind: 'user' }, reply('rep-web')], 'web turn')
+  assert.deepEqual(s.fake.sent, [])
 })
 
 test('group IM dispatch return blocks live late Web work, keeps multi-user IM group alive, and respects member non-IM turns (#1836, #1894)', async (t) => {
@@ -5349,11 +5642,19 @@ test('same-IM report_back: false before report_back: true stays untainted, and f
   s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: req1 }, content: [{ type: 'text', text: '先发通知再派单部署' }] })
   await tool('post_to_group', { group: 'Ops', message: '发布冻结通知', report_back: false }, 'a')
   const noticeMsg = s.agentOf('r1').lastFollowup
+  const readReport = (id) => {
+    const work = s.rt.coordDb.getWork(`room-report:${id}`)
+    if (!work || ['done', 'failed', 'stopped'].includes(work.status)) return undefined
+    const merged = { ...work.meta, ...work.apiMeta }
+    const mixed = merged.imOriginMixed === true
+    const rawOrigin = work.apiMeta?.imOrigin !== undefined ? work.apiMeta.imOrigin : (work.meta?.imOrigin !== undefined ? work.meta.imOrigin : work.imOrigin)
+    return { ...merged, imOrigin: mixed || rawOrigin === null ? undefined : rawOrigin, imOriginMixed: mixed ? true : undefined }
+  }
   await tool('post_to_group', { group: 'Ops', message: '@Writer 开始部署', report_back: true }, 'a')
   const deployMsg = s.agentOf('r1').lastFollowup
   const deployReportId = deployMsg.source.reportId
-  assert.deepEqual(s.rt.state.roomReports[deployReportId]?.imOrigin, expectedOrigin, 'same-IM one-way notice queued before report_back: true must not taint the report')
-  assert.equal(s.rt.state.roomReports[deployReportId]?.imOriginMixed, undefined)
+  assert.deepEqual(readReport(deployReportId)?.imOrigin, expectedOrigin, 'same-IM one-way notice queued before report_back: true must not taint the report')
+  assert.equal(readReport(deployReportId)?.imOriginMixed, undefined)
   s.emitEvent('a', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
 
   // 2) Failed Web postToRoom (resolveAgent rejects) must NOT taint the already-queued IM report!
@@ -5365,8 +5666,8 @@ test('same-IM report_back: false before report_back: true stays untainted, and f
   const failRes = await tool('post_to_group', { group: 'Ops', message: '失败的 Web 发帖', report_back: false }, 'a')
   s.rt.resolveAgent = origResolve
   assert.match(failRes, /Could not post/)
-  assert.deepEqual(s.rt.state.roomReports[deployReportId]?.imOrigin, expectedOrigin, 'failed resolveAgent must leave existing IM report untainted')
-  assert.equal(s.rt.state.roomReports[deployReportId]?.imOriginMixed, undefined)
+  assert.deepEqual(readReport(deployReportId)?.imOrigin, expectedOrigin, 'failed resolveAgent must leave existing IM report untainted')
+  assert.equal(readReport(deployReportId)?.imOriginMixed, undefined)
 
   // 3) Failed flush (before message is consumed from real inbox) withdraws the queued message and rolls back taint cleanly.
   const roomAgent = s.agentOf('r1')
@@ -5393,14 +5694,13 @@ test('same-IM report_back: false before report_back: true stays untainted, and f
   s.ctx.sessions.flush = origFlush
   assert.match(flushFailRes, /Could not post/)
   assert.equal(roomAgent.inbox.nextTurn.length, 0, 'failed flush must withdraw the unconsumed post from room inbox')
-  assert.deepEqual(s.rt.state.roomReports[deployReportId]?.imOrigin, expectedOrigin, 'failed flush before message consumption must roll back taint')
-  assert.equal(s.rt.state.roomReports[deployReportId]?.imOriginMixed, undefined)
+  assert.deepEqual(readReport(deployReportId)?.imOrigin, expectedOrigin, 'failed flush before message consumption must roll back taint')
+  assert.equal(readReport(deployReportId)?.imOriginMixed, undefined)
 
   // 4) When the deploy report finishes, Chief's summary delivers cleanly to dm-u1!
   s.rt.roomRelayTaken('r1', noticeMsg.source.exchangeId)
   s.rt.roomRelayTaken('r1', deployMsg.source.exchangeId)
-  s.rt.state.roomReports[deployReportId].status = 'tracking'
-  s.rt.state.roomReports[deployReportId].fromSeq = 1
+  s.rt.coordDb.updateApiMeta(`room-report:${deployReportId}`, cur => ({ ...cur, status: 'tracking', fromSeq: 1 }))
   s.rt.logRoom(room, { who: 'Writer', botId: 'b', text: '部署已上线。' })
   s.fake.sent.length = 0
   await s.rt.settleRoomReports('r1')
@@ -5443,10 +5743,18 @@ test('concurrent flush failure preserves sibling taint, and claimed idle followu
   const req1 = s.prompts.at(-1).requestId
   s.emitEvent('a', 'turn/start', { turn: 1 })
   s.emitEvent('a', 'user/message', { source: { kind: 'user', rpcId: req1 }, content: [{ type: 'text', text: '派单给 Ops' }] })
+  const readReport = (id) => {
+    const work = s.rt.coordDb.getWork(`room-report:${id}`)
+    if (!work || ['done', 'failed', 'stopped'].includes(work.status)) return undefined
+    const merged = { ...work.meta, ...work.apiMeta }
+    const mixed = merged.imOriginMixed === true
+    const rawOrigin = work.apiMeta?.imOrigin !== undefined ? work.apiMeta.imOrigin : (work.meta?.imOrigin !== undefined ? work.meta.imOrigin : work.imOrigin)
+    return { ...merged, imOrigin: mixed || rawOrigin === null ? undefined : rawOrigin, imOriginMixed: mixed ? true : undefined }
+  }
   await tool('post_to_group', { group: 'Ops', message: '@Writer 任务一' }, 'a')
   const r1Id = roomAgent.lastFollowup.source.reportId
   s.emitEvent('a', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
-  assert.equal(s.rt.state.roomReports[r1Id]?.imOrigin?.chatKey, 'dm-u1')
+  assert.equal(readReport(r1Id)?.imOrigin?.chatKey, 'dm-u1')
 
   // 2) Web post A awaits flush; while A is awaiting, Web post B succeeds and taints R1;
   //    then A's flush rejects and A is withdrawn -> originVersion prevents erasing B's taint!
@@ -5463,12 +5771,12 @@ test('concurrent flush failure preserves sibling taint, and claimed idle followu
   rejectFlushA(new Error('flush A failed'))
   assert.match(await postAPromise, /Could not post/)
   s.ctx.sessions.flush = origFlush
-  assert.equal(s.rt.state.roomReports[r1Id]?.imOrigin, undefined, 'rolling back failed post A must NOT erase concurrent Web post B taint')
-  assert.equal(s.rt.state.roomReports[r1Id]?.imOriginMixed, true)
+  assert.equal(readReport(r1Id)?.imOrigin, undefined, 'rolling back failed post A must NOT erase concurrent Web post B taint')
+  assert.equal(readReport(r1Id)?.imOriginMixed, true)
 
   // 3) Real DSH idle followup contract: followup synchronously claims inbox (nextTurn stays empty),
   //    then flush throws -> fail closed (error.delivered = true): report stays tracked and taint stays intact!
-  delete s.rt.state.roomReports[r1Id]
+  s.rt.dropRoomReport(r1Id)
   roomAgent.inbox.nextTurn.length = 0
   claimOnFollowup = true
   s.ctx.sessions.flush = async () => { throw new Error('flush failed after sync claim') }
@@ -5476,7 +5784,7 @@ test('concurrent flush failure preserves sibling taint, and claimed idle followu
   s.ctx.sessions.flush = origFlush
   assert.match(postClaimed, /Could not post/)
   const claimedReportId = roomAgent.lastFollowup.source.reportId
-  assert.ok(s.rt.state.roomReports[claimedReportId] !== undefined, 'synchronously claimed post whose flush failed must keep its roomReport')
+  assert.ok(readReport(claimedReportId) !== undefined, 'synchronously claimed post whose flush failed must keep its roomReport')
 })
 
 test('withdrawing a failed postToRoom via synchronous DSH inbox.remove suppresses bogus stopped report and restores sibling IM origin (#1836, #1894)', async (t) => {
@@ -5529,8 +5837,7 @@ test('withdrawing a failed postToRoom via synchronous DSH inbox.remove suppresse
   s.emitEvent('a', 'turn/end', { turn: 1, reason: { kind: 'completed' } })
   roomAgent.inbox.nextTurn.length = 0
   s.rt.roomRelayTaken('r1', r2Msg.source.exchangeId)
-  s.rt.state.roomReports[r2Id].status = 'tracking'
-  s.rt.state.roomReports[r2Id].fromSeq = room.seq + 1
+  s.rt.coordDb.updateApiMeta(`room-report:${r2Id}`, cur => ({ ...cur, status: 'tracking', fromSeq: room.seq + 1 }))
   s.rt.logRoom(room, { who: 'Writer', botId: 'b', text: '任务二已完成。' })
 
   // A Web post_to_group (report_back: true) fails when flushing the room session -> withdraws via
@@ -5784,13 +6091,14 @@ test('drainRoomInbox classifies drained user messages through the IM origin stat
   assert.ok(s.fake.sent.some(entry => entry.chat.key === 'g1' && entry.text.includes('Writer follow-up reply')), 'replies after g1 joins via drainRoomInbox must reach g1')
 
   // 4) Pending IM roomReport + Web user message drained via drainRoomInbox -> taints roomReport!
-  s.rt.state.roomReports = {
-    'rep-im-1': {
-      id: 'rep-im-1', roomId: 'r1', botId: 'a', name: 'Chief', status: 'tracking', fromSeq: 1,
-      passed: [], failed: [], at: Date.now(),
-      imOrigin: { connId: one.id, chatKey: 'dm-u1', senderId: 'u1', binding: 'bot:a' },
-    },
-  }
+  s.rt.openRoomReportCall(room, {
+    id: 'rep-im-1',
+    botId: 'a',
+    name: 'Chief',
+    status: 'tracking',
+    fromSeq: 1,
+    imOrigin: { connId: one.id, chatKey: 'dm-u1', senderId: 'u1', binding: 'bot:a' },
+  })
   await runDrainedRound(
     { source: { kind: 'user' }, content: [{ type: 'text', text: 'round with report' }] },
     async () => {

@@ -417,12 +417,15 @@ test('host prevention: CodeModeExecutor refuses tool/call and tool/result append
     },
   }
 
-  await executor.execute({
-    calls: [{ type: 'tool-call', id: 'tc-code', name: 'run_code', arguments: JSON.stringify({ code: 'return 1', description: 'test' }) }],
-    agent,
-    log: { turn: 1, step: 1 },
-    signal: new AbortController().signal,
-  })
+  await assert.rejects(
+    () => executor.execute({
+      calls: [{ type: 'tool-call', id: 'tc-code', name: 'run_code', arguments: JSON.stringify({ code: 'return 1', description: 'test' }) }],
+      agent,
+      log: { turn: 1, step: 1 },
+      signal: new AbortController().signal,
+    }),
+    err => err?.code === 'CODE_MODE_CLOSED_TURN',
+  )
   assert.equal(events.length, 4, 'must not append tool/call or tool/result after turn/end')
 })
 
@@ -544,11 +547,11 @@ test('host quarantine & guidance: corrupt session is quarantined read-only with 
     },
   )
   assert.deepEqual(readFileSync(logPath), originalBytes, 'host quarantine must never mutate user log on disk')
-  assert.equal(warnings.filter(line => line.includes('quarantined corrupt session')).length, 1, 'quarantine warning must be logged once')
+  assert.equal(warnings.length, 1, 'quarantine warning must be logged once')
 
   // Second attempt does not spam duplicate warnings.
   await assert.rejects(() => rt.resolveAgent('s-corrupt'), /ds-bot repair-session/)
-  assert.equal(warnings.filter(line => line.includes('quarantined corrupt session')).length, 1, 'repeated attempts must not spam quarantine warnings')
+  assert.equal(warnings.length, 1, 'repeated attempts must not spam quarantine warnings')
   assert.equal(rt.corruptSessionOf('s-corrupt')?.logPath, logPath)
 
   // 2) After offline repair, resolveAgent succeeds and clears the quarantine entry.
@@ -648,4 +651,130 @@ test('live DSH runtime contract: cancelling an in-flight background job wait and
     agentOptions: { provider: 'mock', model: 'm' },
   })
   assert.ok(coldAgent.session.deriveMessages().some(m => m.role === 'assistant' && m.content[0]?.text === 'Late job handled cleanly.'))
+})
+
+test('host prevention: parts.js pre-step skips mid-turn pruning when signal is aborted or turn is closed', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'dsb-2666-parts-abort-'))
+  let ctx
+  t.after(async () => {
+    await ctx?.dispose()
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 })
+  })
+  writeFileSync(join(home, 'state.json'), JSON.stringify({
+    version: 1,
+    workspaceId: 'ws-1',
+    mainBotIds: ['m1'],
+    revision: 1,
+    bots: { m1: { id: 'm1', sessionId: 'm1', name: 'Chief', createdAt: 1 } },
+    rooms: {},
+    exchanges: [],
+    exchangeTurns: {},
+    questions: {},
+  }))
+
+  let pruneCalls = 0
+  const toolResultPruner = {
+    pruneSession: () => {
+      pruneCalls += 1
+      return { pruned: [{ originalSeq: 2 }], charsRemoved: 1000 }
+    },
+  }
+  const tokenMeter = {
+    measure: () => ({ totalTokens: 48_000, nodes: [{ seq: 0, tokens: 1_000 }, { seq: 1, tokens: 47_000 }] }),
+  }
+  ctx = fakeContext({
+    services: {
+      toolResultPruner,
+      tokenMeter,
+      agents: { turnBoundaryOf: () => ({ openTurnStartSeq: null }) },
+    },
+  })
+  ctx.llm = {
+    listProviders: () => ['mock'],
+    listModels: async () => [{ id: 'm', context: { contextWindow: 50_000 }, defaultMaxTokens: 4_000 }],
+    resolveModelInfo: async () => ({ context: { contextWindow: 50_000 }, defaultMaxTokens: 4_000 }),
+  }
+  ctx.workspaceRegistry = {
+    get: () => ({ id: 'ws-1', path: home }),
+    list: () => [{ id: 'ws-1', path: home }],
+  }
+  const rt = createRuntime(ctx, { home })
+  await rt.load()
+
+  const preStep = ctx.listeners.get('agent/pre-step').find(fn => /adoptCompaction/.test(String(fn)))
+  assert.ok(typeof preStep === 'function')
+  const session = {
+    id: 'm1',
+    seq: 2,
+    header: { cwd: home },
+    surface: { nodes: [0, 1] },
+    eventAt: () => undefined,
+    requestHeader: () => ({ config: { provider: 'mock', model: 'm' } }),
+    deriveMessages: () => [],
+  }
+  const aborted = AbortSignal.abort(new Error('cancelled'))
+  await preStep({
+    agent: {
+      id: 'm1',
+      session,
+      inbox: { nextStep: [], nextTurn: [], remove() {}, prepend() {} },
+      whenIdle: async () => {},
+    },
+    step: 2,
+    messages: [],
+    signal: aborted,
+  }, async () => ({ kind: 'continue' }))
+  assert.equal(pruneCalls, 0, 'aborted/closed pre-step must never invoke pruneSession')
+})
+
+test('malformed image/offload targets never crash repair planner or host noteCorruptSession, and checkSessionLog preserves manual-title and native DSH errors', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'ds-bot-repair-malformed-'))
+  let ctx
+  // Node 24 runs t.after hooks FIFO: dispose the runtime before removing `dir` so background
+  // writes and SQLite handles never race rmSync (ENOTEMPTY / Windows EPERM).
+  t.after(async () => {
+    await ctx?.dispose()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+  })
+
+  const header = { type: 'session', version: 4, id: 's-malformed', createdAt: 1000, isSeeded: false, delegationDepth: 0 }
+  const events = [
+    { seq: 0, time: 1001, type: 'turn/start', data: { turn: 1 } },
+    { seq: 1, time: 1002, type: 'user/message', surfaceOp: 'append', data: { turn: 1, source: { kind: 'user' }, message: createUserMessage('hi') } },
+    { seq: 2, time: 1003, type: 'step/start', data: { turn: 1, step: 1 } },
+    { seq: 3, time: 1004, type: 'tool/call', data: { turn: 1, step: 1, callId: 'c1', name: 'read', arguments: '{}' } },
+    { seq: 4, time: 1005, type: 'tool/result', surfaceOp: 'append', sourceEventSeqs: [3], data: { turn: 1, step: 1, message: createToolResultMessage({ callId: 'c1', content: [{ type: 'text', text: 'ok' }], isError: false }) } },
+    { seq: 5, time: 1006, type: 'step/end', data: { turn: 1, step: 1 } },
+    { seq: 6, time: 1007, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    { seq: 7, time: 1008, type: 'session/title', data: { title: 'Manual', source: { kind: 'user' }, messageSeqs: [1] } },
+    { seq: 8, time: 1009, type: 'image/offload', data: { targets: [null] } },
+    { seq: 9, time: 1010, type: 'tool/result', surfaceOp: { op: 'replace', startSeq: 4, endSeq: 4 }, sourceEventSeqs: [4], data: { turn: 1, step: 1, message: createToolResultMessage({ callId: 'c1', content: [{ type: 'text', text: '[pruned]' }], isError: false }) } },
+  ]
+  const plan = planSessionLogRepair(header, events)
+  assert.equal(plan.status, 'unrepairable')
+  const codes = new Set(plan.violations.map(v => v.code))
+  assert.ok(codes.has('image-offload-invalid'))
+  assert.ok(codes.has('title-manual-message-seqs'))
+
+  // Also verify the reverse iff direction: non-user title with empty messageSeqs is flagged.
+  const autoTitleDiag = diagnoseV4Log(header, [
+    ...events.slice(0, 7),
+    { seq: 7, time: 1008, type: 'session/title', data: { title: 'Auto', source: { kind: 'llm' }, messageSeqs: [] } },
+  ])
+  assert.ok(autoTitleDiag.violations.some(v => v.code === 'title-manual-message-seqs'))
+
+  const logPath = join(dir, 's-malformed.v4.jsonl.zstd')
+  const raw = [JSON.stringify(header), ...events.map(ev => JSON.stringify(ev))].join('\n') + '\n'
+  writeFileSync(logPath, zstdCompressSync(Buffer.from(raw, 'utf8')))
+  const checked = checkSessionLog(logPath)
+  assert.equal(checked.valid, false)
+  assert.ok(checked.violations.some(v => v.code === 'title-manual-message-seqs'))
+  assert.ok(checked.violations.some(v => v.code === 'image-offload-invalid'))
+
+  ctx = fakeContext()
+  ctx.sessionPersistence = { stat: async () => ({ location: { path: logPath } }) }
+  const rt = createRuntime(ctx, { home: dir })
+  const record = await rt.noteCorruptSession('s-malformed', new Error('SessionFormatError: corrupt'))
+  assert.equal(record.status, 'unrepairable')
+  assert.ok(record.violations.length >= 2)
 })

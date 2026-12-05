@@ -46,8 +46,7 @@ for (const platform of ['win32', 'darwin', 'linux']) {
     } else {
       assert.deepEqual(f.names, [LEGACY_PRODUCT_NAME])
       f.app.emit('ready')
-      // The visible name restored on ready is the product's own name, not the folder it reused.
-      assert.deepEqual(f.names, [LEGACY_PRODUCT_NAME, 'LinkHarness'])
+      assert.deepEqual(f.names, [LEGACY_PRODUCT_NAME, 'DS Bot'])
     }
   })
 }

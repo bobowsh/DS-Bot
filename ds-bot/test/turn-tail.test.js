@@ -116,37 +116,38 @@ test('a Bot reply in its own chat stays whole up to 20,000 characters', () => {
   assert.equal(reply('w'.repeat(25_000)), 'w'.repeat(600))
 })
 
-// #465: the reasoning row follows the host's work-details mode, and the one
-// activity row is never given up to it. DS Bot keeps no thinking switch of its own.
-test('the reasoning row follows the host work-details mode, and the activity row is never yielded to it', () => {
-  const cell = (mode, blocks, steps) => {
+// #465: the thinking row stays a switchable extra, and the one activity row is
+// never given up to it.
+test('the thinking row shows only with its switch on, and the activity row is never yielded to it', () => {
+  const cell = (prefs, blocks, steps) => {
     effects.length = 0
     const noted = []
     const { props } = cellProps()
     props.node.data = { turn: 3, step: 1, seq: 10, status: 'running', finalNode: { seq: 10 }, blocks }
     props.useTurnSteps = () => steps
-    props.useWorkDetails = select => select(mode)
     props.actions = { noteLive: (sessionId, id) => noted.push(id) }
-    const useRoster = select => select({ ...roster })
+    const useRoster = select => select({ ...roster, prefs })
     const out = expand(AssistantCell({ ...props, useRoster }), [])
     for (const run of effects) run()
     return { out, noted }
   }
   const reason = [{ kind: 'reasoning', text: 'Weighing it' }]
   const thinking = { turn: 3, step: 1, status: 'running', blocks: reason }
-  // The host's compact mode folds a settled thought away, so nothing draws.
-  const off = cell('compact', reason, [thinking])
+  // Off: a thinking step draws nothing — the empty mark — and notes nothing.
+  const off = cell({}, reason, [thinking])
   assert.equal(off.out?.type, CellEmpty)
   assert.deepEqual(off.noted, [])
-  // The host's standard mode shows the reasoning row; it notes nothing, so the
-  // one activity row stays for the running call.
-  const on = cell('standard', reason, [thinking])
+  // On: the live row shows — and still notes nothing, so the activity row stays.
+  const on = cell({ thinking: true }, reason, [thinking])
   assert.equal(find(on.out, node => node.type === ThinkingRow).length, 1)
+  assert.equal(on.noted.filter(id => id.startsWith('think:')).length, 0)
   assert.deepEqual(on.noted, [])
-  // A reply streaming in does give the activity row its one note.
+  // A reply streaming in does give the activity row its one note, on or off.
   const replying = { turn: 3, step: 1, status: 'running', blocks: [{ kind: 'reasoning', text: 'Weighing it' }, { kind: 'text', text: 'Done' }] }
-  const { noted } = cell('standard', replying.blocks, [replying])
-  assert.ok(noted.every(id => id.startsWith('text:')))
+  for (const prefs of [{}, { thinking: true }]) {
+    const { noted } = cell(prefs, replying.blocks, [replying])
+    assert.ok(noted.every(id => id.startsWith('text:')))
+  }
 })
 
 // #1517: a model that writes its tool call in DSML form can leave the closing

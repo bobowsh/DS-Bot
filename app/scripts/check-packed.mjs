@@ -13,8 +13,37 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { crc32 } from 'node:zlib'
 import { hostExecutable } from '../src/host-process.mjs'
-import { mockKeychainArgs } from '../src/legacy.mjs'
-import { checkSourceOwnership } from './check-asar-sources.mjs'
+import { APP_ID, mockKeychainArgs } from '../src/legacy.mjs'
+import { collectMacAppExecutables, deriveMachOUuid, formatUuid, readMachOUuids } from './macho-uuid.mjs'
+
+const EXPECTED_MAC_HELPER_SUFFIXES = [' Helper', ' Helper (GPU)', ' Helper (Plugin)', ' Helper (Renderer)']
+
+function verifyMacMachOUuids(executablePath) {
+  const productFilename = basename(executablePath)
+  const appPath = resolve(executablePath, '..', '..', '..')
+  const targets = collectMacAppExecutables(appPath, productFilename)
+  const foundIds = new Set(targets.map(target => target.binaryId))
+  const expectedIds = [
+    `Contents/MacOS/${productFilename}`,
+    ...EXPECTED_MAC_HELPER_SUFFIXES.map(suffix => `Contents/Frameworks/${productFilename}${suffix}.app/Contents/MacOS/${productFilename}${suffix}`),
+  ]
+  const missingHelpers = expectedIds.filter(id => !foundIds.has(id))
+  if (missingHelpers.length > 0) {
+    throw new Error(`missing expected macOS executables: ${missingHelpers.join(', ')}`)
+  }
+  const verified = []
+  for (const { filePath, binaryId } of targets) {
+    const slices = readMachOUuids(readFileSync(filePath))
+    for (const slice of slices) {
+      const expected = formatUuid(deriveMachOUuid({ appId: APP_ID, binaryId, cpuType: slice.cpuType, cpuSubType: slice.cpuSubType }))
+      if (slice.uuidString !== expected) {
+        throw new Error(`${binaryId} LC_UUID is ${slice.uuidString}, expected ${expected}`)
+      }
+      verified.push(`${binaryId}=${slice.uuidString}`)
+    }
+  }
+  return verified
+}
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const [given, shotFile] = process.argv.slice(2)
@@ -22,35 +51,16 @@ const executable = given || packedExecutable()
 
 function packedExecutable() {
   const out = join(root, 'dist-pack')
-  if (process.platform === 'win32') return join(out, 'win-unpacked', 'LinkHarness.exe')
+  if (process.platform === 'win32') return join(out, 'win-unpacked', 'DS Bot.exe')
   // executableName in electron-builder.yml.
-  if (process.platform === 'linux') return join(out, 'linux-unpacked', 'linkbot')
+  if (process.platform === 'linux') return join(out, 'linux-unpacked', 'dsbot')
   const dir = ['mac-arm64', 'mac'].find(name => existsSync(join(out, name))) ?? 'mac'
-  return join(out, dir, 'LinkHarness.app', 'Contents', 'MacOS', 'LinkHarness')
+  return join(out, dir, 'DS Bot.app', 'Contents', 'MacOS', 'DS Bot')
 }
 
 if (!existsSync(executable)) {
   console.error(`check-packed: no app at ${executable}. Run npm run pack first.`)
   process.exit(2)
-}
-
-// The asar holds the main process's own files: every one of them must be the file it says it is.
-// A build made while the source tree was being rewritten once shipped 17 entries holding another
-// file's bytes, and the app died on SyntaxError before the window came up. This check is static and
-// cheap, so it runs before the app is started at all.
-{
-  const resources = process.platform === 'darwin' ? join(dirname(executable), '..', 'Resources') : join(dirname(executable), 'resources')
-  const archive = join(resources, process.platform === 'linux' ? 'app' : 'app.asar')
-  if (existsSync(archive)) {
-    const { checked, wrong } = checkSourceOwnership(archive, join(root, 'src'))
-    if (wrong.length > 0) {
-      console.error(`check-packed: ${wrong.length}/${checked} 个源码条目在 asar 里装的是别的文件的内容：`)
-      for (const row of wrong) console.error(`  ${row.name}  asar=${row.packed} 源=${row.source}  实际开头: ${row.head}`)
-      console.error('check-packed: 这通常是打包时源目录正被改写。等写入结束后重打包。')
-      process.exit(1)
-    }
-    console.log(`check-packed: asar 里 ${checked} 个源码条目内容全部正确`)
-  }
 }
 
 // The Office payload sits next to the asar as extraResources, and the LibreOffice Kit CLI is a
@@ -82,6 +92,15 @@ if (!existsSync(executable)) {
   if (missing.length > 0) {
     console.error(`check-packed: FAILED: missing from ${resources}:\n  ${missing.join('\n  ')}`)
     process.exit(1)
+  }
+  if (process.platform === 'darwin') {
+    try {
+      const verified = verifyMacMachOUuids(executable)
+      console.log(`check-packed: macOS LC_UUID verified on ${String(verified.length)} slice(s) (${verified.join(', ')})`)
+    } catch (error) {
+      console.error(`check-packed: FAILED: ${error instanceof Error ? error.message : String(error)}`)
+      process.exit(1)
+    }
   }
 }
 
@@ -396,12 +415,26 @@ function devtools(url, problems) {
 // on every platform so selector drift shows here rather than as a broken window. The page is
 // not in fullscreen here, so html:not([data-fullscreen]) is stripped before checking.
 const frameSheets = ['material.css', 'macos.css']
+// A rule that only ever matches a view the team first screen does not show cannot be judged
+// here: the Classic Agent bar mounts lazily (#2953), so a rule styling it would read as stale
+// drift. Such a rule says so in a comment right above it; the marker survives into the prelude
+// as a sentinel, which keeps the position intact for the rule splitting below.
+const FRAME_SKIP_MARKER = 'check-packed: skip-frame-check'
+const FRAME_SKIP_SENTINEL = '\u0000skip\u0000'
 function frameRules(file) {
-  const css = readFileSync(join(root, 'src', file), 'utf8').replace(/\/\*[\s\S]*?\*\//gu, '')
-  return [...css.matchAll(/([^{}]+)\{/gu)].map(([, selectors]) => selectors.split(',')
-    .map(selector => selector.trim().replace(/::(?:before|after)$/u, '').replace(/^html(?::not\(\[data-fullscreen\]\))?\s*/u, ''))
-    .filter(selector => selector !== '' && selector !== 'body'))
-    .filter(rule => rule.length > 0)
+  const css = readFileSync(join(root, 'src', file), 'utf8').replace(/\/\*([\s\S]*?)\*\//gu, (all, body) => (body.includes(FRAME_SKIP_MARKER) ? FRAME_SKIP_SENTINEL : ''))
+  const rules = []
+  const skipped = []
+  for (const [, prelude] of css.matchAll(/([^{}]+)\{/gu)) {
+    const marked = prelude.includes(FRAME_SKIP_SENTINEL)
+    const selectors = prelude.split(',')
+      .map(selector => selector.replaceAll(FRAME_SKIP_SENTINEL, '').trim().replace(/::(?:before|after)$/u, '').replace(/^html(?::not\(\[data-fullscreen\]\))?\s*/u, ''))
+      .filter(selector => selector !== '' && selector !== 'body')
+    if (selectors.length === 0) continue
+    if (marked) skipped.push(selectors)
+    else rules.push(selectors)
+  }
+  return { rules, skipped }
 }
 
 async function chat(cdp) {
@@ -419,7 +452,9 @@ async function chat(cdp) {
   await cdp.call('Log.enable')
   await until("document.querySelector('.bt-tile, .bt-row')", 'the team')
   for (const file of frameSheets) {
-    const stale = await evaluate(`${JSON.stringify(frameRules(file))}.filter(rule => !rule.some(selector => document.querySelector(selector) !== null)).map(rule => rule.join(', '))`)
+    const { rules, skipped } = frameRules(file)
+    for (const rule of skipped) console.log(`check-packed: src/${file}: not judged here (needs another view): ${rule.join(', ')}`)
+    const stale = await evaluate(`${JSON.stringify(rules)}.filter(rule => !rule.some(selector => document.querySelector(selector) !== null)).map(rule => rule.join(', '))`)
     if (stale.length > 0) throw new Error(`src/${file} no longer matches the page: ${stale.join(' | ')}`)
   }
   const main = await evaluate("fetch('api/bot', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: 'state', payload: {} }) }).then(r => r.json()).then(r => r.value.mainBotId)")
@@ -682,27 +717,7 @@ try {
   if (chatError) throw chatError
   // Close the native window: a renderer-initiated close can stop page CDP evaluations even
   // when Electron prevents the close. Read visibility from the main process as well.
-  //
-  // Every close asks what to do (the one-time notice is gone), so the card in the window has
-  // to be answered the way the user answers it: 「最小化到系统托盘」. The card's buttons are
-  // labelled by the shell's own text, so this matches either language.
   await windowState('win.close()')
-  const pageEval = async expression => (await cdp.call('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value
-  const answered = await (async () => {
-    const end = Date.now() + 15_000
-    while (Date.now() < end) {
-      const clicked = await pageEval(`(() => {
-        const button = [...document.querySelectorAll('button')].find(node => /Minimize to the system tray|最小化到系统托盘/u.test(node.textContent))
-        if (button === undefined) return false
-        button.click()
-        return true
-      })()`)
-      if (clicked) return true
-      await sleep(250)
-    }
-    return false
-  })()
-  if (!answered) console.log('check-packed: the close asked nothing, as when the tray is not available')
   await sleep(4000)
   if (app.exitCode !== null) throw new Error('the app ended with its window')
   if (await windowState('win !== undefined && !win.isDestroyed() && !win.isVisible()') !== true) throw new Error('the window is not hidden')

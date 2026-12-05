@@ -172,9 +172,6 @@ function isHttpsPage(page) {
 // downloaded | available | failed. While a check, a download or a ready install is on, a
 // new check must not start, so `check()` is a no-op in those phases.
 const UPDATE_BUSY = new Set(['checking', 'downloading', 'downloaded'])
-// watchUpdates 只在检查更新：autoDownload 关掉后不会再进 downloading，'available'（有新版本
-// 等用户自己去装）就是那个「别再查了」的状态，watchReleases 不受影响。
-const UPDATE_NOTICE_BUSY = new Set([...UPDATE_BUSY, 'available'])
 
 function stateHolder(log, initial = { phase: 'checking' }) {
   let state = initial
@@ -184,7 +181,7 @@ function stateHolder(log, initial = { phase: 'checking' }) {
     set: (next) => {
       state = next
       for (const listener of [...listeners]) {
-        try { listener(next) } catch (error) { log.error(`LinkHarness: an update state listener failed: ${error instanceof Error ? error.message : String(error)}`) }
+        try { listener(next) } catch (error) { log.error(`DS Bot: an update state listener failed: ${error instanceof Error ? error.message : String(error)}`) }
       }
     },
     subscribe: (listener) => {
@@ -209,16 +206,16 @@ export function watchReleases({ current, arch, fetch = globalThis.fetch, ask, op
     latest = (async () => {
       try {
         const response = await fetch(feed, {
-          headers: { accept: 'application/vnd.github+json', 'user-agent': `LinkHarness/${current}` },
+          headers: { accept: 'application/vnd.github+json', 'user-agent': `DS-Bot/${current}` },
         })
         if (!response.ok) {
-          log.error(`LinkHarness: update check failed: HTTP ${String(response.status)}`)
+          log.error(`DS Bot: update check failed: HTTP ${String(response.status)}`)
           set({ phase: 'failed' })
           return null
         }
         const releases = await response.json()
         if (!Array.isArray(releases)) {
-          log.error('LinkHarness: update check failed: releases response is not an array')
+          log.error('DS Bot: update check failed: releases response is not an array')
           set({ phase: 'failed' })
           return null
         }
@@ -232,7 +229,7 @@ export function watchReleases({ current, arch, fetch = globalThis.fetch, ask, op
           if (!isNewer(version, current)) continue
           if (!Array.isArray(release.assets) || !release.assets.some(entry => entry?.name === assetName(version))) continue
           if (!isHttpsPage(release.html_url)) {
-            log.error('LinkHarness: update check failed: release page URL is not HTTPS')
+            log.error('DS Bot: update check failed: release page URL is not HTTPS')
             continue
           }
           const notes = summarizeReleaseNotes(release.body)
@@ -244,7 +241,7 @@ export function watchReleases({ current, arch, fetch = globalThis.fetch, ask, op
           set({ phase: 'current' })
           return null
         }
-        log.info(`LinkHarness: update ${found.version} available`)
+        log.info(`DS Bot: update ${found.version} available`)
         if (!manual && auto && ask !== undefined && asked !== found.version) {
           const { version, page, notes } = found
           void Promise.resolve().then(() => {
@@ -253,12 +250,12 @@ export function watchReleases({ current, arch, fetch = globalThis.fetch, ask, op
             return notes ? ask(version, { notes }) : ask(version)
           })
             .then(yes => (yes && auto ? open(page) : undefined))
-            .catch((error) => { log.error(`LinkHarness: update ${version} not opened: ${error instanceof Error ? error.message : String(error)}`) })
+            .catch((error) => { log.error(`DS Bot: update ${version} not opened: ${error instanceof Error ? error.message : String(error)}`) })
         }
         set({ phase: 'available', version: found.version, page: found.page, ...(found.notes ? { notes: found.notes } : {}) })
         return found
       } catch (error) {
-        log.error(`LinkHarness: update check failed: ${error instanceof Error ? error.message : String(error)}`)
+        log.error(`DS Bot: update check failed: ${error instanceof Error ? error.message : String(error)}`)
         set({ phase: 'failed' })
         return null
       }
@@ -385,19 +382,19 @@ export function watchUpdates({ updater, beforeInstall, ask, feed, log = console,
     // autoInstallOnAppQuit is true at download time; once registered, the quit handler stays
     // armed and reads autoInstallOnAppQuit dynamically at quit.
     autoInstallReady = autoInstallReady || updater.autoInstallOnAppQuit === true
-    log.info(`LinkHarness: update ${version} downloaded`)
+    log.info(`DS Bot: update ${version} downloaded`)
     set({ phase: 'downloaded', version, autoInstall: auto && autoInstallReady, ...(notes ? { notes } : {}) })
     if (!auto || ask === undefined || asked === version) return
     asked = version
     void (notes ? ask(version, { notes }) : ask(version)).then(now => (now ? install() : undefined))
-      .catch((error) => { log.error(`LinkHarness: update ${version} not installed: ${error instanceof Error ? error.message : String(error)}`) })
+      .catch((error) => { log.error(`DS Bot: update ${version} not installed: ${error instanceof Error ? error.message : String(error)}`) })
   })
   // A downloaded update stays ready: a later failed check does not hide it.
   updater.on('error', (error) => {
     activeCancel = null
     activeDownload = null
     manualDownload = false
-    log.error(`LinkHarness: update failed: ${error instanceof Error ? error.message : String(error)}`)
+    log.error(`DS Bot: update failed: ${error instanceof Error ? error.message : String(error)}`)
     if (holder.state().phase !== 'downloaded') set({ phase: 'failed' })
   })
   let latest = Promise.resolve(null)
@@ -461,7 +458,7 @@ export function watchUpdates({ updater, beforeInstall, ask, feed, log = console,
         await updater.downloadUpdate()
       } catch (error) {
         if (holder.state().phase === 'downloading') {
-          log.error(`LinkHarness: update failed: ${error instanceof Error ? error.message : String(error)}`)
+          log.error(`DS Bot: update failed: ${error instanceof Error ? error.message : String(error)}`)
           set({ phase: 'failed' })
         }
       } finally {

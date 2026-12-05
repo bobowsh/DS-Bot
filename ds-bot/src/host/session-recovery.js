@@ -11,6 +11,7 @@ import {
   isCorruptSessionError,
   summarizeViolations,
 } from './session-log-repair.js'
+import { serviceOf } from './services.js'
 
 const GUIDANCE_MARKER = 'ds-bot repair-session'
 
@@ -55,7 +56,7 @@ export function install(rt) {
   }, 'ds-bot: session recovery')
 
   async function resolveLogPath(sessionId, error) {
-    const persistence = ctx.get?.('sessionPersistence') ?? ctx.sessionPersistence
+    const persistence = serviceOf(ctx, 'sessionPersistence')
     if (typeof persistence?.stat === 'function') {
       try {
         const snapshot = await persistence.stat(sessionId)
@@ -74,18 +75,21 @@ export function install(rt) {
     const existing = inFlight.get(sessionId)
     if (existing !== undefined) return existing
 
-    // A concurrent second caller must join this run rather than start its own: the
-    // in-flight entry is claimed before any await, and a record already quarantined is
-    // reused, so the quarantine warning is logged exactly once per session.
-    const prior = quarantined.get(sessionId)
-    if (prior !== undefined) return prior
-
     const run = (async () => {
       const prior = quarantined.get(sessionId)
       const logPath = await resolveLogPath(sessionId, error)
       let inspection
       if (typeof logPath === 'string' && logPath.length > 0) {
-        inspection = await inspectSessionLogFile(logPath)
+        try {
+          inspection = await inspectSessionLogFile(logPath)
+        } catch (inspectError) {
+          const detail = inspectError?.message ?? String(inspectError)
+          inspection = {
+            status: 'unrepairable',
+            violations: [{ code: 'inspection-error', seq: -1, type: 'session', message: detail }],
+            reason: detail,
+          }
+        }
       }
       const violations = Array.isArray(inspection?.violations) ? inspection.violations : []
       const violationSummary = summarizeViolations(violations)
@@ -109,7 +113,9 @@ export function install(rt) {
         repairable,
         ...(inspection?.strategy === undefined ? {} : { strategy: inspection.strategy }),
         movedBlocks: inspection?.movedBlocks ?? 0,
+        rehomedToolResults: inspection?.rehomedToolResults ?? 0,
         droppedOrphanToolResults: inspection?.droppedOrphanToolResults ?? 0,
+        repairedUnresolvedToolCalls: inspection?.repairedUnresolvedToolCalls ?? 0,
         violations,
         violationSummary,
         checkCommand,

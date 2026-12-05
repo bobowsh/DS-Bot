@@ -12,8 +12,22 @@ export function hostExecutable(runtimeDir, platform = process.platform) {
     : process.execPath
 }
 
-// The web server prints its launch URL, and the launch token in it opens the Host.
-const redact = (text) => (text.includes('token=') ? text.replace(/([?&]token=)[^&\s]+/gu, '$1<hidden>') : text)
+// The web server prints its launch URL, and the launch token or proxy credentials in it must never surface.
+const redact = (text) => {
+  let out = text
+  if (out.includes('token=')) out = out.replace(/([?&]token=)[^&\s]+/gu, '$1<hidden>')
+  if (out.includes('://') && out.includes('@')) out = out.replace(/((?:https?|socks(?:4a?|5h?)?):\/\/)[^/\s"'<>@]+@/giu, '$1<hidden>@')
+  return out
+}
+
+// Command-line Git config inherited from a parent shell breaks the Bots' terminal tool:
+// dsh-subprocess's scrubbedParentEnv() strips GIT_CONFIG_KEY_n but keeps GIT_CONFIG_COUNT
+// and GIT_CONFIG_VALUE_n, and git then exits 128 on a missing key (#2291). The whole group
+// is dropped at this child-env boundary — as in ds-bot/src/host/git-config-env.js — while
+// GIT_CONFIG_GLOBAL / GIT_CONFIG_SYSTEM / GIT_CONFIG_NOSYSTEM stay, and the input is not mutated.
+export const scrubHostEnv = (env) => Object.fromEntries(
+  Object.entries(env).filter(([key]) => !/^GIT_CONFIG_(?:COUNT|PARAMETERS|(?:KEY|VALUE)_\d+)$/iu.test(key)),
+)
 
 // The engine's own report of a failure is on the Host's stderr; the error box
 // gets its tail with the message so the real cause reaches the user.
@@ -22,34 +36,16 @@ export const withLogTail = (message, stderr) => {
   return tail === '' ? message : `${message}:\n${tail}`
 }
 
+export const hostStoppedMessage = (code, signal) => (
+  typeof signal === 'string' && signal !== ''
+    ? `The DSH Host stopped (exit ${String(code)}, signal ${signal})`
+    : `The DSH Host stopped (exit ${String(code)})`
+)
+
 const settlesWithin = (promise, ms) => new Promise((resolve) => {
   const timer = setTimeout(() => { resolve(false) }, ms)
   void promise.then(() => { clearTimeout(timer); resolve(true) })
 })
-
-/**
- * Write to one of this process's own streams, keeping a stream that cannot be written to from
- * ending the process.
- *
- * A launcher that started the app and then went away leaves stdout and stderr as pipes with no
- * reader: writing throws EPIPE, or emits it as an `error` event, and either one is uncaught and
- * fatal. The Host's output is only echoed here, so a write that cannot be made is dropped.
- * @param {NodeJS.WriteStream} stream - the stream to write to
- * @param {string} text - what to write
- */
-export function forward(stream, text) {
-  // The handler stays for the life of the stream: a later write fails the same way, and the
-  // write that failed has already been dropped.
-  if (!stream.__dsBotForwardGuard) {
-    stream.__dsBotForwardGuard = true
-    stream.on('error', () => {})
-  }
-  try {
-    stream.write(text)
-  } catch {
-    // EPIPE and its siblings: the reader is gone, so this output has nowhere to go.
-  }
-}
 
 export class HostProcess {
   #options
@@ -77,7 +73,7 @@ export class HostProcess {
     this.#ready ??= new Promise((resolve, reject) => {
       const { entry, cwd, env, pnpm, output = (stream, text) => { process[stream].write(text) }, redactOutput = true } = this.#options
       const child = spawn(hostExecutable(env.DS_BOT_RUNTIME_DIR, this.#platform), ['--expose-internals', entry, pnpm], {
-        cwd, env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+        cwd, env: { ...scrubHostEnv(env), ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
       })
       this.#child = child
       child.stdout.setEncoding('utf8')
@@ -95,8 +91,8 @@ export class HostProcess {
       })
       child.once('error', (error) => { this.#fail(error, reject) })
       this.#exit = new Promise((done) => {
-        child.once('close', (code) => {
-          this.#fail(new Error(withLogTail(`The DSH Host stopped (exit ${String(code)})`, this.#stderr)), reject)
+        child.once('close', (code, signal) => {
+          this.#fail(new Error(withLogTail(hostStoppedMessage(code, signal), this.#stderr)), reject)
           done()
         })
       })
