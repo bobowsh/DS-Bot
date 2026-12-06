@@ -52,6 +52,7 @@
     "@deepseek-ai/dsh-ptc-runtime": "0.2.2-rc.5",
     "@deepseek-ai/dsh-sandbox": "0.2.2-rc.5",
     "@deepseek-ai/dsh-scope": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-web-app": "0.2.2-rc.5",
     "@deepseek-ai/dsh-sdk-protocol": "0.2.2-rc.5",
     "@deepseek-ai/dsh-session-format": "0.2.2-rc.5",
     "@deepseek-ai/dsh-session-format-catalog": "0.2.2-rc.5",
