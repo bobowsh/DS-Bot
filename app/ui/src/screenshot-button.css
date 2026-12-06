@@ -1,0 +1,23 @@
+/* The screenshot button beside the composer's voice button. It is the trailing row's
+   last child in the DOM, so the row's other children keep their order; `order` puts it
+   back next to the voice button, which is the first of them. */
+.dsb-shot-btn{
+  order:-1;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:32px;
+  height:32px;
+  min-width:32px;
+  padding:0;
+  border:none;
+  border-radius:8px;
+  background:transparent;
+  color:var(--bt-ink-2);
+  cursor:pointer;
+  transition:background .15s ease;
+  flex:none;
+}
+.dsb-shot-btn:hover{background:var(--bt-hover)}
+.dsb-shot-btn:disabled{opacity:.55;cursor:wait}
+.dsb-shot-btn.is-busy{opacity:.55}
