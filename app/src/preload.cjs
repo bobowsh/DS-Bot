@@ -44,6 +44,8 @@ if (startPage !== undefined) {
     teamWorkspaceChanged: (path) => { ipcRenderer.send('ds-bot:team-workspace', String(path)) },
     // Open the classic DSH web interface (legacy dsh.client plugin UIs) in its own window.
     openClassic: () => ipcRenderer.invoke('ds-bot:open-classic'),
+    // Replace the team window's page: 'classic' for the DSH web interface, 'bot' for ours.
+    switchSurface: (surface) => ipcRenderer.invoke('ds-bot:switch-surface', surface === 'classic' ? 'classic' : 'bot'),
     // The Bot browsers, in the shape of DSH Desktop's browser bridge so that ds-bot drives both
     // alike; `forget` clears a key's storage, which here outlives the app.
     browser: browserBridge(),

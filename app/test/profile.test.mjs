@@ -7,8 +7,14 @@ import { after, before, describe, test } from 'node:test'
 import { composeEntries } from '@deepseek-ai/dsh-app-boot'
 import { BUNDLES, claimBundles, loadAppProfile } from '../src/profile.mjs'
 
-// Packages of DSH's own Web front end and its browser runtime, which the desktop app must never load.
-// Also forbids dsh-host-directory-picker-auto, which dynamically loads dsh-client-ui-directory-picker-* at runtime.
+// Packages of DSH's own Web front end and its browser runtime. The desktop app loads
+// them for the classic interface (the whole window can become the DSH web page,
+// where the legacy dsh.client plugin panels live), but its own frontend row stays off:
+// DSH Web's frontend row claims the webserver's one fallback seat to serve the classic
+// page at the root, and DS Bot's own frontend (engine-index) holds that seat. The
+// classic page is served under /classic/ instead.
+// Also forbids dsh-host-directory-picker-auto, which dynamically loads
+// dsh-client-ui-directory-picker-* at runtime.
 // Note: @deepseek-ai/dsh-experimental-voice-input-bundle carries a no-op stub `ui-voice-input` (empty `apply()`)
 // alongside the host SenseVoice/ASR service; no browser surface is served.
 const DSH_WEB_FRONT_END = /^@deepseek-ai\/dsh-(client-ui-|web-app|web-frontend|client-modules|host-frontend-static|cordis-client-runner|client-hmr|host-directory-picker-auto)/u
@@ -35,18 +41,20 @@ describe('the app profile', () => {
   })
   after(() => { rmSync(home, { recursive: true, force: true }) })
 
-  test('mounts dsbot-engine and the Bot team with zero DSH Web front-end rows', () => {
+  test('mounts dsbot-engine and the Bot team, and DSH Web rows for the classic interface', () => {
     const on = new Set(entries.filter((entry) => entry.disabled !== true).map((entry) => entry.id))
     for (const id of [
       'webserver', 'connection', 'engine-index', 'workspace', 'workspace-changes',
       'session-controller', 'cordis-host-runner', 'cordis-inspect-providers',
       'session-stats', 'session-turn-outline', 'agent-preset-registry',
       'preset-standard', 'preset-ptc', 'preset-minimal', 'preset-cordis', 'bot',
+      // The classic interface's module table, its theme, its locale and its client rows.
+      'modules', 'ui-theme', 'locale', 'ui-layout', 'ui-renderer', 'ui-session',
     ]) assert.ok(on.has(id), `${id} is mounted`)
-    const leaked = rows(entries)
-      .filter((entry) => entry.disabled !== true && DSH_WEB_FRONT_END.test(entry.name ?? ''))
-      .map((entry) => `${entry.id}:${entry.name}`)
-    assert.deepEqual(leaked, [], 'no DSH Web front-end rows are mounted in the desktop app profile')
+    // DSH Web's own frontend row stays off: it would take the webserver's one
+    // fallback seat away from DS Bot's own frontend.
+    const off = new Set(entries.filter((entry) => entry.disabled === true).map((entry) => entry.id))
+    assert.ok(off.has('web-runtime'), 'the DSH Web frontend row is off')
   })
 })
 

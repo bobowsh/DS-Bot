@@ -4,9 +4,14 @@ import { LEGACY_ENGINE } from './legacy.mjs'
 import { initProfile, loadProfileDirectory, readProfileManifest, resolveProfileDir, writeProfileBundles } from '@deepseek-ai/dsh-app-boot'
 
 export const PROFILE = 'ds-bot'
-// DSH's shared core, DS Bot's own pure-engine layer (../engine, serving ../ui/dist without
-// any DSH Web front-end rows), voice input, then the Bot team. User-installed bundles follow.
-export const BUNDLES = ['@deepseek-ai/dsh-base', 'dsbot-engine', '@deepseek-ai/dsh-experimental-voice-input-bundle', 'ds-bot']
+// DSH's shared core, DSH Web (for the classic interface: its host rows are what
+// that page renders with), DS Bot's own pure-engine layer (../engine, serving
+// ../ui/dist), voice input, then the Bot team. User-installed bundles follow.
+//
+// DSH Web comes before dsbot-engine on purpose: a bundle's patch applies to the
+// rows the earlier ones mounted, so the engine's patch is the one that turns DSH
+// Web's own frontend row off (it would take the webserver's one fallback seat).
+export const BUNDLES = ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', 'dsbot-engine', '@deepseek-ai/dsh-experimental-voice-input-bundle', 'ds-bot']
 // The first-run check reads a copy of the team's chats without the Bot team running on them.
 // DSH reads a log the same way whatever the profile mounts.
 export const CHECK_PROFILE = 'import-check'
