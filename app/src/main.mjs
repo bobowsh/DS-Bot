@@ -74,6 +74,7 @@ const IPC = {
   closeActive: 'ds-bot:close-active', closeActiveReply: 'ds-bot:close-active-reply',
   reloadActive: 'ds-bot:reload-active', reloadActiveReply: 'ds-bot:reload-active-reply',
   openInAppList: 'ds-bot:open-in-app-list', openInAppOpen: 'ds-bot:open-in-app-open',
+  openClassic: 'ds-bot:open-classic',
   startDrag: 'ds-bot:start-drag', copyImage: 'ds-bot:copy-image', saveImage: 'ds-bot:save-image',
   systemLanguage: 'ds-bot:system-language',
   proxyGet: 'ds-bot:proxy-get', proxySet: 'ds-bot:proxy-set',
@@ -1589,7 +1590,35 @@ function handleIpc() {
     if (buf.length === 0 || buf.length > MAX_IMAGE_IPC_BYTES) return null
     return buf
   }
-  ipcMain.handle(IPC.openInAppList, async (event, target) => {
+  // The classic DSH web interface in its own window, on the same origin under
+// /classic/. It shares the app session, so the Host cookie the main window
+// traded its launch token for carries over and the index authorizes.
+let classicWindow
+function openClassicWindow() {
+  if (classicWindow !== undefined && !classicWindow.isDestroyed()) {
+    toFront(classicWindow)
+    return
+  }
+  if (typeof origin !== 'string' || origin === '') return
+  const dark = nativeTheme.shouldUseDarkColors
+  const win = new BrowserWindow({
+    minWidth: 508, minHeight: 480, width: 1280, height: 820,
+    title: 'LinkHarness 经典界面', show: false, icon: windowIcon,
+    backgroundColor: dark ? '#1b1b1c' : '#ffffff',
+    webPreferences: {
+      preload: join(here, 'preload.cjs'), contextIsolation: true, sandbox: true,
+    },
+  })
+  win.on('page-title-updated', (event, title) => {
+    // The classic frontend sets its own document title; only keep ours until it loads.
+    if (typeof title === 'string' && title.trim() !== '') win.setTitle(title)
+  })
+  win.on('closed', () => { if (classicWindow === win) classicWindow = undefined })
+  classicWindow = win
+  win.loadURL(`${origin}/classic/`).then(() => win.show()).catch(() => win.destroy())
+}
+
+ipcMain.handle(IPC.openInAppList, async (event, target) => {
     assertWindow(event)
     const detected = detectInstalledApps()
     const req = normalizeWorkspaceTargetRequest(target)
@@ -1622,6 +1651,11 @@ function handleIpc() {
     await openInExternalApp(chosen, resolved.target, { isDirectory: resolved.isDirectory })
     if (resolved.dir) openInAppStore.setDefault(resolved.dir, chosen.id)
     return { ok: true, defaultId: chosen.id }
+  })
+  ipcMain.handle(IPC.openClassic, (event) => {
+    assertWindow(event)
+    openClassicWindow()
+    return { ok: true }
   })
   ipcMain.on(IPC.startDrag, (event, target) => {
     if (!fromWindow(event)) return

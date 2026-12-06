@@ -3530,6 +3530,12 @@ var init_zh = __esm({
       "UI": "界面",
       "Waiting": "等待中",
       "Window plugins": "窗口界面插件",
+      "Classic interface": "经典界面",
+      "The screenshot failed": "截图失败",
+      "The screenshot timed out": "截图超时",
+      "Workspace branch": "工作区分支",
+      "Open the classic web interface": "打开经典 Web 界面",
+      "Shows plugin panels built for the DSH web interface.": "显示为 DSH Web 界面构建的插件面板。",
       "Allow for this version": "在此版本启用",
       "Confirm allow": "确认启用",
       "Custom profile plugins": "自定义引擎插件",
@@ -3836,6 +3842,13 @@ var JA, HOST_ERRORS_JA, DSH_JA;
 var init_ja = __esm({
   "src/client/locales/ja.js"() {
     JA = {
+      "Classic interface": "Classic interface",
+      "Open the classic web interface": "Open the classic web interface",
+      "Shows plugin panels built for the DSH web interface.": "Shows plugin panels built for the DSH web interface.",
+      "The screenshot failed": "The screenshot failed",
+      "The screenshot timed out": "The screenshot timed out",
+      "Screenshot": "Screenshot",
+      "Workspace branch": "Workspace branch",
       "Could not load earlier messages": "以前のメッセージを読み込めませんでした",
       "Message is further back; scroll up to load more": "さらに以前のメッセージです。上にスクロールして読み込んでください",
       "Message not found in history": "履歴にこのメッセージが見つかりませんでした",
@@ -6811,7 +6824,6 @@ var init_ja = __esm({
       "No issues": "問題なし",
       "{count} issues": "{count} 件の問題",
       "Confirmed": "確認済み",
-      "Screenshot": "スクリーンショット",
       "{count} steps": "{count} ステップ",
       "Script": "スクリプト",
       "Steps": "ステップ",
@@ -8077,6 +8089,13 @@ var KO, HOST_ERRORS_KO, DSH_KO;
 var init_ko = __esm({
   "src/client/locales/ko.js"() {
     KO = {
+      "Classic interface": "Classic interface",
+      "Open the classic web interface": "Open the classic web interface",
+      "Shows plugin panels built for the DSH web interface.": "Shows plugin panels built for the DSH web interface.",
+      "The screenshot failed": "The screenshot failed",
+      "The screenshot timed out": "The screenshot timed out",
+      "Screenshot": "Screenshot",
+      "Workspace branch": "Workspace branch",
       "Could not load earlier messages": "이전 메시지를 불러올 수 없습니다",
       "Message is further back; scroll up to load more": "더 이전 기록에 있는 메시지입니다. 위로 스크롤해 더 불러오세요",
       "Message not found in history": "기록에서 메시지를 찾을 수 없습니다",
@@ -11096,7 +11115,6 @@ var init_ko = __esm({
       "No issues": "문제 없음",
       "{count} issues": "문제 {count}개",
       "Confirmed": "확인됨",
-      "Screenshot": "스크린샷",
       "{count} steps": "{count}단계",
       "Script": "스크립트",
       "Steps": "단계",
@@ -12363,6 +12381,13 @@ var ES, HOST_ERRORS_ES, DSH_ES;
 var init_es = __esm({
   "src/client/locales/es.js"() {
     ES = {
+      "Classic interface": "Classic interface",
+      "Open the classic web interface": "Open the classic web interface",
+      "Shows plugin panels built for the DSH web interface.": "Shows plugin panels built for the DSH web interface.",
+      "The screenshot failed": "The screenshot failed",
+      "The screenshot timed out": "The screenshot timed out",
+      "Screenshot": "Screenshot",
+      "Workspace branch": "Workspace branch",
       "Could not load earlier messages": "No se pudieron cargar los mensajes anteriores",
       "Message is further back; scroll up to load more": "El mensaje está más atrás; desplázate hacia arriba para cargar más",
       "Message not found in history": "No se encontró el mensaje en el historial",
@@ -15382,7 +15407,6 @@ var init_es = __esm({
       "No issues": "Sin problemas",
       "{count} issues": "{count} problemas",
       "Confirmed": "Confirmado",
-      "Screenshot": "Captura de pantalla",
       "{count} steps": "{count} pasos",
       "Script": "Script",
       "Steps": "Pasos",
@@ -16649,6 +16673,13 @@ var FR, HOST_ERRORS_FR, DSH_FR;
 var init_fr = __esm({
   "src/client/locales/fr.js"() {
     FR = {
+      "Classic interface": "Classic interface",
+      "Open the classic web interface": "Open the classic web interface",
+      "Shows plugin panels built for the DSH web interface.": "Shows plugin panels built for the DSH web interface.",
+      "The screenshot failed": "The screenshot failed",
+      "The screenshot timed out": "The screenshot timed out",
+      "Screenshot": "Screenshot",
+      "Workspace branch": "Workspace branch",
       "Could not load earlier messages": "Impossible de charger les messages précédents",
       "Message is further back; scroll up to load more": "Le message est plus ancien ; faites défiler vers le haut pour en charger plus",
       "Message not found in history": "Message introuvable dans l’historique",
@@ -19624,7 +19655,6 @@ var init_fr = __esm({
       "No issues": "Aucun problème",
       "{count} issues": "{count} problèmes",
       "Confirmed": "Confirmé",
-      "Screenshot": "Capture d’écran",
       "{count} steps": "{count} étapes",
       "Script": "Script",
       "Steps": "Étapes",
@@ -20890,6 +20920,13 @@ var DE, HOST_ERRORS_DE, DSH_DE;
 var init_de = __esm({
   "src/client/locales/de.js"() {
     DE = {
+      "Classic interface": "Classic interface",
+      "Open the classic web interface": "Open the classic web interface",
+      "Shows plugin panels built for the DSH web interface.": "Shows plugin panels built for the DSH web interface.",
+      "The screenshot failed": "The screenshot failed",
+      "The screenshot timed out": "The screenshot timed out",
+      "Screenshot": "Screenshot",
+      "Workspace branch": "Workspace branch",
       "Could not load earlier messages": "Frühere Nachrichten konnten nicht geladen werden",
       "Message is further back; scroll up to load more": "Die Nachricht liegt weiter zurück; scrolle nach oben, um mehr zu laden",
       "Message not found in history": "Nachricht im Verlauf nicht gefunden",
@@ -23909,7 +23946,6 @@ var init_de = __esm({
       "No issues": "Keine Probleme",
       "{count} issues": "{count} Probleme",
       "Confirmed": "Bestätigt",
-      "Screenshot": "Screenshot",
       "{count} steps": "{count} Schritte",
       "Script": "Skript",
       "Steps": "Schritte",

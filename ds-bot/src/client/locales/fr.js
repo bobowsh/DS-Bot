@@ -1,6 +1,13 @@
 // French (fr) localization for DS Bot client and DSH settings namespaces.
 
 export const FR = {
+  'Classic interface': 'Classic interface',
+  'Open the classic web interface': 'Open the classic web interface',
+  'Shows plugin panels built for the DSH web interface.': 'Shows plugin panels built for the DSH web interface.',
+  'The screenshot failed': 'The screenshot failed',
+  'The screenshot timed out': 'The screenshot timed out',
+  'Screenshot': 'Screenshot',
+  'Workspace branch': 'Workspace branch',
   'Could not load earlier messages': 'Impossible de charger les messages précédents',
   'Message is further back; scroll up to load more': 'Le message est plus ancien ; faites défiler vers le haut pour en charger plus',
   'Message not found in history': 'Message introuvable dans l’historique',
@@ -2977,7 +2984,6 @@ export const FR = {
   "No issues": "Aucun problème",
   "{count} issues": "{count} problèmes",
   "Confirmed": "Confirmé",
-  "Screenshot": "Capture d’écran",
   "{count} steps": "{count} étapes",
   "Script": "Script",
   "Steps": "Étapes",

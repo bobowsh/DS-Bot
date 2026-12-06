@@ -729,6 +729,9 @@ test('useSessionFollow preserves already-loaded earlier pages on bot/stale and f
   const origCall = sandbox.__testCall
   const msg = (seq, text) => ({ type: 'assistant/message', seq, time: seq * 10, data: { turn: seq, step: 1, message: { content: [{ type: 'text', text }] } } })
   sandbox.__testCall = async (name, body) => {
+    // The branch chip asks the host for the workspace's git branch; that is not a
+    // session page request, so it stays out of the recorded calls.
+    if (name === 'branch') return { branch: undefined }
     pageCalls.push([name, body])
     if (name === 'session-page' && body.beforeSeq === 6) {
       return { records: [1, 2, 3, 4, 5].map(seq => ({ type: 'event', event: msg(seq, `earlier ${seq}`) })), hasMore: false }
@@ -1148,6 +1151,9 @@ test('Chat DM renders real recorded session, show_view via WidgetCell, legacy re
   const turnTimes = []
   const pageCalls = []
   sandbox.__testCall = async (name, body) => {
+    // The branch chip asks the host for the workspace's git branch; that is not a
+    // session page request, so it stays out of the recorded calls.
+    if (name === 'branch') return { branch: undefined }
     pageCalls.push([name, body])
     return fixture.page
   }

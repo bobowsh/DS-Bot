@@ -2,6 +2,8 @@ import { createElement as h, Fragment, memo, useCallback, useEffect, useLayoutEf
 import { createPortal } from 'react-dom'
 import { call } from '../../../ds-bot/src/client/api.js'
 import { BtwDock } from '../../../ds-bot/src/client/btw.js'
+import { BranchChip } from '../../../ds-bot/src/client/branch-chip.js'
+import { ScreenshotButton } from './screenshot-button.js'
 import { ComposerPlus, ComposerVoice } from '../../../ds-bot/src/client/composer.js'
 import { AppAccessDock, ComputerHandoffDock } from '../../../ds-bot/src/client/computer.js'
 import { ConnectorDock, MailDock } from '../../../ds-bot/src/client/connectors.js'
@@ -2297,6 +2299,23 @@ export const Composer = memo(function Composer({
     }
   }
 
+  // The screenshot plugin hands its picture over as base64; the composer takes files,
+  // so the bytes become a File and travel the same upload path a pasted image takes.
+  // A plain function, not a hook: the view's test sandbox hands out hook slots in call
+  // order, so a hook here would shift the ones after it.
+  const addScreenshot = (data) => {
+    if (typeof data !== 'string' || data === '') return
+    try {
+      const binary = atob(data)
+      const bytes = new Uint8Array(binary.length)
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+      const file = new File([bytes], 'screenshot.png', { type: 'image/png' })
+      addFiles([file])
+    } catch {
+      setError(t('The screenshot failed'))
+    }
+  }
+
   const trailingControls = h('div', { className: 'dsb-composer-trailing' },
     !isAgentChat && isBotDm ? h(ContextMeter, {
       pressure: classicControls?.contextPressure,
@@ -2330,7 +2349,12 @@ export const Composer = memo(function Composer({
       'aria-label': sendLabel,
       title: sendLabel,
       onClick: () => { void submit({ mode: running ? runningEnter : undefined }) },
-    }, h(ArrowUpIcon)))
+    }, h(ArrowUpIcon)),
+    // The screenshot button: the dsh-screenshot plugin's own client half registers into
+    // the DSH `conversation.input.right` slot, and the desktop frontend has no such slot,
+    // so the button is driven from here over the plugin's own HTTP routes. It is the
+    // trailing row's last child so the row's other children keep their order.
+    h(ScreenshotButton, { onImage: addScreenshot }))
 
   return h('div', { className: 'dsb-composer-wrap' },
     !hasExternalControls ? h(TodoDock, { todos: classicControls?.todos, classic: isAgentChat }) : null,
@@ -2428,7 +2452,10 @@ export const Composer = memo(function Composer({
         h('div', { className: 'dsb-composer-tools' },
           h(ComposerPlus, { sessionId, inputActions, useRoster, useWork, actions })),
         inputField,
-        trailingControls)))
+        trailingControls),
+    // The git branch of the folder this chat works in, at the card's top-right corner.
+    // It is the card's last child so the order of the card's other children stays as it was.
+    h(BranchChip, { sessionId })))
 })
 
 // Bottom area (all Docks, Queue Dock, and Composer). Isolated from the live streaming

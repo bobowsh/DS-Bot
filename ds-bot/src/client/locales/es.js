@@ -1,6 +1,13 @@
 // Spanish (es) localization for DS Bot client and DSH settings namespaces.
 
 export const ES = {
+  'Classic interface': 'Classic interface',
+  'Open the classic web interface': 'Open the classic web interface',
+  'Shows plugin panels built for the DSH web interface.': 'Shows plugin panels built for the DSH web interface.',
+  'The screenshot failed': 'The screenshot failed',
+  'The screenshot timed out': 'The screenshot timed out',
+  'Screenshot': 'Screenshot',
+  'Workspace branch': 'Workspace branch',
   'Could not load earlier messages': 'No se pudieron cargar los mensajes anteriores',
   'Message is further back; scroll up to load more': 'El mensaje está más atrás; desplázate hacia arriba para cargar más',
   'Message not found in history': 'No se encontró el mensaje en el historial',
@@ -3011,7 +3018,6 @@ export const ES = {
   "No issues": "Sin problemas",
   "{count} issues": "{count} problemas",
   "Confirmed": "Confirmado",
-  "Screenshot": "Captura de pantalla",
   "{count} steps": "{count} pasos",
   "Script": "Script",
   "Steps": "Pasos",
