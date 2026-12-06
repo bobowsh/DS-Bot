@@ -330,7 +330,7 @@ export function createClassicResource({ distIndex, authorizeIndex, indexTap }) {
     return realDistRootPromise
   }
 
-  return async (request, peer) => {
+  const answer = async (request, peer) => {
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response(null, { status: 405, headers: { ...SECURITY_HEADERS, allow: 'GET, HEAD' } })
     }
@@ -393,6 +393,15 @@ export function createClassicResource({ distIndex, authorizeIndex, indexTap }) {
     } catch (error) {
       if (!STATIC_MISS_CODES.has(error?.code)) throw error
       return new Response(null, { status: 404, headers: SECURITY_HEADERS })
+    }
+  }
+
+  return async (request, peer) => {
+    try {
+      return await answer(request, peer)
+    } catch (error) {
+      console.error('dsbot-engine: the classic route failed:', error)
+      return new Response(null, { status: 500, headers: SECURITY_HEADERS })
     }
   }
 }
@@ -495,7 +504,7 @@ export function apply(ctx, config) {
     const classicResource = createClassicResource({
       distIndex: classicIndex,
       authorizeIndex,
-      indexTap: (html) => ctx.webServer.renderIndex(html, null).replace(/<head(?:\s[^>]*)?>/i, (open) => `${open}<base href="./">`),
+      indexTap: (html) => ctx.webServer.renderIndex(html, ctx.connection.browserPeer).replace(/<head(?:\s[^>]*)?>/i, (open) => `${open}<base href="./">`),
     })
     ctx.effect(
       () => ctx.webServer.register({ kind: 'prefix', path: CLASSIC_API_PREFIX, resource: classicResource }),
