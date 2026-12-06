@@ -301,8 +301,16 @@ export function createUiResource({ distDir, authorizeIndex, uiPluginsResource = 
  */
 export function resolveClassicDistIndex({ moduleUrl = import.meta.url } = {}) {
   const here = dirname(fileURLToPath(moduleUrl))
-  // Installed under app/node_modules/dsbot-engine -> ../..; direct checkout -> ..
-  for (const candidate of [join(here, 'node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist', 'index.html'), join(here, '..', 'node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist', 'index.html')]) {
+  // Three layouts the engine sits in:
+  //   the packaged app   node_modules/dsbot-engine  -> ../@deepseek-ai/<pkg>
+  //   the app's own copy app/node_modules/dsbot-engine -> ../../node_modules/@deepseek-ai/<pkg>
+  //   a direct checkout  app/engine                 -> ../node_modules/@deepseek-ai/<pkg>
+  for (const candidate of [
+    join(here, '..', '@deepseek-ai', 'dsh-web-frontend', 'dist', 'index.html'),
+    join(here, '..', '..', 'node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist', 'index.html'),
+    join(here, '..', 'node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist', 'index.html'),
+    join(here, 'node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist', 'index.html'),
+  ]) {
     if (existsSync(candidate)) return resolve(candidate)
   }
   return null
