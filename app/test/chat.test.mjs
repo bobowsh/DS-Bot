@@ -539,7 +539,8 @@ test('group chat adapts room-chat bot/event items to post/relay and preserves ea
 test('group chat cancels queued reload when unmounted during an in-flight request', async () => {
   let calls = 0
   let resolveFirst
-  const room = mountRoom(() => {
+  const room = mountRoom((endpoint, body) => {
+    if (endpoint === 'branch') return Promise.resolve({ branch: undefined })
     calls += 1
     if (calls === 1) return new Promise((resolve) => { resolveFirst = resolve })
     return Promise.resolve({ roomId: 'r1', items: [], cursor: null })
@@ -619,6 +620,9 @@ test('group jump crosses empty parts and finds a reply anchored to an older part
   }
   field.querySelectorAll = () => []
   const room = mountRoom(async (_name, body) => {
+    // The branch chip asks the host for the workspace's git branch; that is not one of
+    // the calls this test counts, so it stays out of the record.
+    if (_name === 'branch') return { branch: undefined }
     calls.push(body.cursor ?? null)
     if (!body.cursor) return { roomId: 'r1', items: [], cursor: { part: 2, beforeSeq: 10 } }
     if (body.cursor.beforeSeq === 10) return { roomId: 'r1', items: [], cursor: { part: 1 } }
@@ -651,6 +655,7 @@ test('group jump reports exhausted history, failed pages, and the 20 page limit 
     const ui = { messageJump: target }
     field.querySelectorAll = () => []
     const room = mountRoom(async (_name, body) => {
+      if (_name === 'branch') return { branch: undefined }
       calls.push(body.cursor ?? null)
       if (scenario === 'failed' && body.cursor) throw new Error('network')
       const index = calls.length
@@ -1303,8 +1308,9 @@ test('DSH Agent blank session renders AgentEmptyHero with workspace folder and f
   let finishTraceReload
   let traceSignal
   let newestTurn = 2
-  sandbox.__testCall = async (endpoint, payload, signal) => {
-    calls.push([endpoint, plain(payload)])
+  sandbox.__testCall = async (endpoint, body) => {
+    if (endpoint === 'branch') return { branch: undefined }
+    calls.push([endpoint, body])
     if (endpoint === 'session-subagents') return { sessionId: 'agent-s1', descendants: [
       { id: 'child', parentId: 'agent-s1', depth: 1, title: 'Inspect', mode: 'continuable', status: 'running', transcriptAvailable: true },
       { id: 'nested', parentId: 'child', depth: 2, title: 'Check', mode: 'one-shot', status: 'inactive', transcriptAvailable: true },
@@ -1835,6 +1841,7 @@ test('W4 part 3: group chat sends incremental `after` on room feed events and au
   }
   const origCall = sandbox.__testCall
   sandbox.__testCall = async (endpoint, body) => {
+    if (endpoint === 'branch') return { branch: undefined }
     calls.push([endpoint, body])
     if (endpoint === 'room-chat') {
       if (body.cursor) {
