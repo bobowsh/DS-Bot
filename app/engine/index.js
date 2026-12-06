@@ -19,6 +19,12 @@ import {
 
 const APP_BOOT_MODULE = '@deepseek-ai/dsh-app-boot'
 
+// The classic (DSH native web) interface, served under /classic/ on the same
+// origin: third-party plugins whose UI declares the legacy `dsh.client`
+// surface mount only there. The frontend's index.html references assets with
+// relative paths, so a sub-path prefix serves it without a rebuild.
+const CLASSIC_API_PREFIX = '/classic'
+
 export const name = 'dsbot-engine'
 export const inject = ['webServer', 'connection']
 
@@ -288,6 +294,109 @@ export function createUiResource({ distDir, authorizeIndex, uiPluginsResource = 
   }
 }
 
+/**
+ * Resolve the classic frontend's dist index: workspace knowledge anchored on
+ * the dsh-web-frontend package, same rule dsh-web-app itself follows. Null
+ * when the package is absent (the classic route then answers 404).
+ */
+export function resolveClassicDistIndex({ moduleUrl = import.meta.url } = {}) {
+  const here = dirname(fileURLToPath(moduleUrl))
+  // Installed under app/node_modules/dsbot-engine -> ../..; direct checkout -> ..
+  for (const candidate of [join(here, 'node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist', 'index.html'), join(here, '..', 'node_modules', '@deepseek-ai', 'dsh-web-frontend', 'dist', 'index.html')]) {
+    if (existsSync(candidate)) return resolve(candidate)
+  }
+  return null
+}
+
+/**
+ * Create the Fetch resource serving the classic DSH web frontend under
+ * `CLASSIC_API_PREFIX`. Request paths are re-rooted onto the classic dist
+ * (like frontend-static does for its fallback seat); the index gains
+ * `<base href="./">` so its relative asset URLs resolve under the prefix.
+ * Index and HTML requests pass `authorizeIndex` first, so a browser opening
+ * /classic/ trades the Host launch token exactly like the main UI does.
+ */
+export function createClassicResource({ distIndex, authorizeIndex, indexTap }) {
+  const distRoot = resolve(dirname(distIndex))
+  const distRootPrefix = withSep(distRoot)
+  const checkRealpath = !/\.asar(?:[\\/]|$)/u.test(distRoot)
+  let realDistRootPromise = null
+  const getRealDistRoot = () => {
+    if (!checkRealpath) return Promise.resolve(null)
+    realDistRootPromise ??= realpath(distRoot).catch(() => {
+      realDistRootPromise = null
+      return null
+    })
+    return realDistRootPromise
+  }
+
+  return async (request, peer) => {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      return new Response(null, { status: 405, headers: { ...SECURITY_HEADERS, allow: 'GET, HEAD' } })
+    }
+    let decodedPath
+    try {
+      decodedPath = decodeURIComponent(new URL(request.url).pathname)
+    } catch {
+      return new Response(null, { status: 400, headers: SECURITY_HEADERS })
+    }
+    // The prefix root with its trailing slash is the index; the general path check
+    // below refuses a trailing slash, so the prefix is trimmed before it runs.
+    const trimmed = decodedPath.length > CLASSIC_API_PREFIX.length && decodedPath.endsWith('/')
+      ? decodedPath.slice(0, -1)
+      : decodedPath
+    const checked = sanitizePathname(trimmed)
+    if (!checked.ok) {
+      return new Response(null, { status: checked.status, headers: SECURITY_HEADERS })
+    }
+    // Re-root: /classic, /classic/ and /classic/index.html serve the index;
+    // everything below /classic/ maps into the dist root.
+    const lower = trimmed.toLowerCase()
+    const rel = lower === CLASSIC_API_PREFIX || lower === `${CLASSIC_API_PREFIX}/index.html`
+      ? ''
+      : trimmed.slice(CLASSIC_API_PREFIX.length + 1)
+    const isIndex = rel === ''
+    const isHtml = isIndex || extname(lower) === '.html' || extname(lower) === '.htm'
+    if (isHtml && peer === undefined) {
+      const refusal = authorizeIndex(request)
+      if (refusal !== undefined) return refusal
+    }
+    let body
+    try {
+      if (isIndex) {
+        body = await readFile(distIndex, 'utf8')
+        if (typeof indexTap === 'function') body = indexTap(body)
+        if (request.method === 'HEAD') return new Response(null, { status: 200, headers: { ...SECURITY_HEADERS, 'content-type': HTML_MIME, 'cache-control': 'no-store' } })
+        return new Response(body, { status: 200, headers: { ...SECURITY_HEADERS, 'content-type': HTML_MIME, 'cache-control': 'no-store' } })
+      }
+      const target = resolve(distRoot, rel)
+      if (!target.startsWith(distRootPrefix) || target.toLowerCase() === distIndex.toLowerCase()) {
+        return new Response(null, { status: 403, headers: SECURITY_HEADERS })
+      }
+      if (checkRealpath) {
+        // The real root may spell the path differently (a short name, a different case),
+        // so the target is compared against the real root, not the written one.
+        const realRoot = await getRealDistRoot()
+        if (realRoot === null) return new Response(null, { status: 404, headers: SECURITY_HEADERS })
+        const realTarget = await realpath(target)
+        if (!realTarget.startsWith(withSep(realRoot))) return new Response(null, { status: 403, headers: SECURITY_HEADERS })
+      }
+      body = await readFile(target)
+      const etag = `W/"${createHash('sha1').update(body).digest('base64url')}"`
+      const cacheControl = 'no-cache'
+      const headers = { ...SECURITY_HEADERS, 'content-type': MIME[extname(target).toLowerCase()] ?? 'application/octet-stream', 'cache-control': cacheControl, etag }
+      if (etagMatches(request.headers.get('if-none-match'), etag)) {
+        return new Response(null, { status: 304, headers })
+      }
+      if (request.method === 'HEAD') return new Response(null, { status: 200, headers })
+      return new Response(body, { status: 200, headers })
+    } catch (error) {
+      if (!STATIC_MISS_CODES.has(error?.code)) throw error
+      return new Response(null, { status: 404, headers: SECURITY_HEADERS })
+    }
+  }
+}
+
 export function apply(ctx, config) {
   // Host-only directory picker: provides `ctx.directoryPicker` for DS Bot's folder chooser
   // without dynamically mounting DSH Web's `dsh-client-ui-directory-picker-*` front-end rows.
@@ -379,4 +488,18 @@ export function apply(ctx, config) {
   )
   const resource = createUiResource({ distDir, authorizeIndex, uiPluginsResource })
   ctx.effect(() => ctx.webServer.registerFallback({ resource }), 'dsbot-engine: ui dist fallback')
+
+  // The classic DSH web interface under /classic/ for legacy dsh.client plugin UIs.
+  const classicIndex = resolveClassicDistIndex()
+  if (classicIndex !== null) {
+    const classicResource = createClassicResource({
+      distIndex: classicIndex,
+      authorizeIndex,
+      indexTap: (html) => ctx.webServer.renderIndex(html, null).replace(/<head(?:\s[^>]*)?>/i, (open) => `${open}<base href="./">`),
+    })
+    ctx.effect(
+      () => ctx.webServer.register({ kind: 'prefix', path: CLASSIC_API_PREFIX, resource: classicResource }),
+      'dsbot-engine: classic interface route',
+    )
+  }
 }

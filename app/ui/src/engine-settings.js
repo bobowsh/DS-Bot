@@ -3866,6 +3866,20 @@ export function PluginsSettingsPage({ readOnly = false, subTarget = null, jump =
 
   return h('div', { className: 'dsb-engine-page', 'data-engine-section': 'plugins' },
     h(StatusAlert, { error, notice }),
+    // The classic DSH web interface hosts legacy `dsh.client` plugin UIs that the
+    // desktop frontend does not mount; opening it is the way to reach those panels.
+    h(EngineSection, { title: t('Classic interface') },
+      h('div', { className: 'bt-set-row' },
+        h('div', { className: 'bt-set-copy' },
+          h('span', null, t('Open the classic web interface')),
+          h('span', { className: 'bt-set-hint' }, t('Shows plugin panels built for the DSH web interface.'))),
+        h('div', { className: 'bt-set-control' },
+          h('button', {
+            type: 'button',
+            className: 'bt-soft bt-soft-sm',
+            disabled: typeof window?.dsBotApp?.openClassic !== 'function',
+            onClick: () => { void window.dsBotApp.openClassic() },
+          }, t('Open'))))),
     showWindowPluginsSection ? h(EngineSection, {
       title: t('Window plugins'),
       action: h('div', { className: 'dsb-engine-inline' },
