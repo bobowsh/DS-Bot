@@ -11,6 +11,11 @@ files:
   - src/**
   - ui/dist/**
   - assets/**
+  # The classic interface serves the DSH web frontend, whose module table loads the
+  # Bot plugin's own browser bundle (`ds-bot/client.js`) from the package. Without
+  # it the classic page loads its scripts and renders nothing.
+  - node_modules/ds-bot/client.js
+  - node_modules/ds-bot/package.json
   # The LibreOffice engine goes beside the app instead (extraResources).
   - '!node_modules/@deepseek-ai/libreoffice-kit-*{,/**/*}'
 # The Host runs pnpm as a separate Node process to install plugins, and the Office payload's
