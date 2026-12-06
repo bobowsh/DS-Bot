@@ -44,6 +44,26 @@ dev/bench.sh smoke 3096 8796 stop
 
 A change is done when `npm test`, the `--check` and `npm run lint` pass; CI runs them for changes affecting `ds-bot/` (and always on `dev`/`main`). Run the smoke test as well for changes to `index.js` or `src/host/`, and `npm run test:browser` for changes to `src/host/browser/` (it drives a real Chromium; install it once with `npx playwright-core install --only-shell chromium`). Use a free port for each bench, and stop every bench and process that you started.
 
+## Packaging
+
+The desktop app is packaged from `app/`. The way that works:
+
+```sh
+cd app
+npm ci                                   # re-copies ds-bot into node_modules (it is a file: dependency)
+npm run build                            # rebuilds ui/dist before the package
+rm -rf dist-pack                         # the old output; the packer writes there
+npm run dist                             # electron-builder through scripts/dist.mjs
+```
+
+Three things go wrong easily here, and each one has bitten this repository:
+
+- **Never leave a build output inside `app/`.** The packer excludes only the directory it writes to; any other output directory that sits in `app/` (a `dist-pack-verify` from a probe, an earlier `dist-pack2`) is picked up as source and lands in the archive. The symptom is a package that should be 363 MB coming out at 1.3 GB, with an `app.asar` of several GB. Check with `asar.listPackage` and look for `dist-pack` among the top-level entries. The output directory therefore belongs outside `app/` (see `directories.output` in `app/electron-builder.yml`), and `app/` must hold nothing but sources before a build.
+- **`files` and `node_modules` are separate lists.** The packer splits the file list at the first `node_modules` pattern, so a rule written after that point only applies to the dependency tree. A `!` exclusion for a directory outside `node_modules` has to sit in the part that applies to the app's own files.
+- **`npm run dist`, not `npx electron-builder`.** `scripts/dist.mjs` runs the packer again when a download fails with a gateway error, which the release CDN does for minutes at a time. It also keeps the finished downloads, so a later run picks up where the failed one stopped.
+
+The package is verified once, not repeatedly: the `app.asar` taken out of the installer with 7-Zip must be byte-identical to the one in `win-unpacked` (same sha256), and the files the app needs at runtime must be inside it. `app/scripts/check-asar-sources.mjs` checks the sources that ship.
+
 ## Branches, pull requests and issues
 
 The full workflow is in [CONTRIBUTING.md](CONTRIBUTING.md#how-we-work). The parts that an agent must follow:
