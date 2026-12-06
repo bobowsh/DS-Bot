@@ -1,6 +1,13 @@
 // Japanese (ja) localization for DS Bot client and DSH settings namespaces.
 
 export const JA = {
+  'Classic interface': 'Classic interface',
+  'Open the classic web interface': 'Open the classic web interface',
+  'Shows plugin panels built for the DSH web interface.': 'Shows plugin panels built for the DSH web interface.',
+  'The screenshot failed': 'The screenshot failed',
+  'The screenshot timed out': 'The screenshot timed out',
+  'Screenshot': 'Screenshot',
+  'Workspace branch': 'Workspace branch',
   'Could not load earlier messages': '以前のメッセージを読み込めませんでした',
   'Message is further back; scroll up to load more': 'さらに以前のメッセージです。上にスクロールして読み込んでください',
   'Message not found in history': '履歴にこのメッセージが見つかりませんでした',
@@ -2977,7 +2984,6 @@ export const JA = {
   "No issues": "問題なし",
   "{count} issues": "{count} 件の問題",
   "Confirmed": "確認済み",
-  "Screenshot": "スクリーンショット",
   "{count} steps": "{count} ステップ",
   "Script": "スクリプト",
   "Steps": "ステップ",

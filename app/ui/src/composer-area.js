@@ -2,6 +2,7 @@ import { createElement as h, Fragment, memo, useCallback, useEffect, useLayoutEf
 import { createPortal } from 'react-dom'
 import { call } from '../../../ds-bot/src/client/api.js'
 import { BtwDock } from '../../../ds-bot/src/client/btw.js'
+import { BranchChip } from '../../../ds-bot/src/client/branch-chip.js'
 import { ComposerPlus, ComposerVoice } from '../../../ds-bot/src/client/composer.js'
 import { AppAccessDock, ComputerHandoffDock } from '../../../ds-bot/src/client/computer.js'
 import { ConnectorDock, MailDock } from '../../../ds-bot/src/client/connectors.js'
@@ -2428,7 +2429,10 @@ export const Composer = memo(function Composer({
         h('div', { className: 'dsb-composer-tools' },
           h(ComposerPlus, { sessionId, inputActions, useRoster, useWork, actions })),
         inputField,
-        trailingControls)))
+        trailingControls),
+    // The git branch of the folder this chat works in, at the card's top-right corner.
+    // It is the card's last child so the order of the card's other children stays as it was.
+    h(BranchChip, { sessionId })))
 })
 
 // Bottom area (all Docks, Queue Dock, and Composer). Isolated from the live streaming

@@ -1,6 +1,13 @@
 // Korean (ko) localization for DS Bot client and DSH settings namespaces.
 
 export const KO = {
+  'Classic interface': 'Classic interface',
+  'Open the classic web interface': 'Open the classic web interface',
+  'Shows plugin panels built for the DSH web interface.': 'Shows plugin panels built for the DSH web interface.',
+  'The screenshot failed': 'The screenshot failed',
+  'The screenshot timed out': 'The screenshot timed out',
+  'Screenshot': 'Screenshot',
+  'Workspace branch': 'Workspace branch',
   'Could not load earlier messages': '이전 메시지를 불러올 수 없습니다',
   'Message is further back; scroll up to load more': '더 이전 기록에 있는 메시지입니다. 위로 스크롤해 더 불러오세요',
   'Message not found in history': '기록에서 메시지를 찾을 수 없습니다',
@@ -3011,7 +3018,6 @@ export const KO = {
   "No issues": "문제 없음",
   "{count} issues": "문제 {count}개",
   "Confirmed": "확인됨",
-  "Screenshot": "스크린샷",
   "{count} steps": "{count}단계",
   "Script": "스크립트",
   "Steps": "단계",

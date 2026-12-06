@@ -1,0 +1,36 @@
+/* The git branch chip at the composer card's top-right corner. The chip is absolutely
+   positioned inside the card, so it never pushes the trailing buttons around. */
+.dsb-composer{position:relative}
+.bt-branch-chip{
+  position:absolute;
+  top:4px;
+  /* Clear of the card's trailing buttons: they and their gap are the space on the right of
+     the row, so the chip keeps a distance from the nearest one. */
+  right:92px;
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  box-sizing:border-box;
+  max-width:min(220px,32%);
+  padding:1px 7px 1px 6px;
+  border:1px solid var(--bt-line,currentColor);
+  border-radius:999px;
+  background:var(--bt-card);
+  color:var(--bt-ink-2,currentColor);
+  font:500 10px/1.5 var(--bt-font,inherit);
+  letter-spacing:.01em;
+  opacity:.72;
+  pointer-events:none;
+  user-select:none;
+  z-index:2;
+}
+.bt-branch-chip-icon{display:inline-flex;flex:none;opacity:.7}
+.bt-branch-chip-name{
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  /* Ellipsis at the END, keeping the start. Branch names carry their meaning up front
+     (feat/, fix/, release/): an RTL ellipsis would show the tail instead. */
+  direction:ltr;
+  text-align:left;
+}
