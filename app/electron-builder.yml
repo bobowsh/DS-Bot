@@ -5,8 +5,17 @@ productName: LinkHarness
 copyright: Copyright 2026 Fei2411 and the DS Bot contributors
 artifactName: LinkHarness-${version}-${os}-${arch}.${ext}
 directories:
-  output: dist-pack
+  # Outside the app folder: a build output inside it would be picked up as source by the
+  # next build (the packer excludes only the directory it writes to).
+  output: ../dist-pack
 files:
+  # Earlier build outputs, wherever they sit. These come first on purpose: the
+  # packer splits the file list at the first node_modules pattern, and a rule
+  # placed after that split only applies to the dependency tree.
+  - '!**/dist-pack{,/**/*}'
+  - '!**/dist-pack2{,/**/*}'
+  - '!**/dist-pack-verify{,/**/*}'
+  - '!**/build{,/**/*}'
   - package.json
   - src/**
   - ui/dist/**
