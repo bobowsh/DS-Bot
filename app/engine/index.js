@@ -504,7 +504,18 @@ export function apply(ctx, config) {
     const classicResource = createClassicResource({
       distIndex: classicIndex,
       authorizeIndex,
-      indexTap: (html) => ctx.webServer.renderIndex(html, ctx.connection.browserPeer).replace(/<head(?:\s[^>]*)?>/i, (open) => `${open}<base href="./">`),
+      // The classic page sits under a prefix, so the browser resolves its relative
+      // URLs against the prefix. The module table's bundle route lives at the root,
+      // and the base href would send it to /classic/plugins/... where nothing answers.
+      // The route therefore gets an absolute path, in the three places it appears:
+      // the script and preload tags the module table injects, and the URLs inside the
+      // boot graph the page reads them from (the graph carries them without the
+      // leading slash, because DSH Web serves them from the root).
+      indexTap: (html) => ctx.webServer.renderIndex(html, ctx.connection.browserPeer)
+        .replace(/(\ssrc=")(plugins\/)/gu, '$1/$2')
+        .replace(/(\shref=")(plugins\/)/gu, '$1/$2')
+        .replace(/("url":")(plugins\/)/gu, '$1/$2')
+        .replace(/<head(?:\s[^>]*)?>/iu, (open) => `${open}<base href="./">`),
     })
     ctx.effect(
       () => ctx.webServer.register({ kind: 'prefix', path: CLASSIC_API_PREFIX, resource: classicResource }),

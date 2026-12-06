@@ -3479,6 +3479,8 @@ const HOST_ZH = {
   'Waiting': '等待中',
   'Window plugins': '窗口界面插件',
   'Classic interface': '经典界面',
+  'Back to DS Bot interface': '返回 DS Bot 界面',
+  'Classic DSH interface': '经典 DSH 界面',
   'The screenshot failed': '截图失败',
   'The screenshot timed out': '截图超时',
   'Workspace branch': '工作区分支',

@@ -2,6 +2,8 @@
 
 export const JA = {
   'Classic interface': 'Classic interface',
+  'Back to DS Bot interface': 'Back to DS Bot interface',
+  'Classic DSH interface': 'Classic DSH interface',
   'Open the classic web interface': 'Open the classic web interface',
   'Shows plugin panels built for the DSH web interface.': 'Shows plugin panels built for the DSH web interface.',
   'The screenshot failed': 'The screenshot failed',

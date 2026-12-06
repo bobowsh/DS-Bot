@@ -100,6 +100,7 @@ function normalizeBots(input) {
  *   tooltip: string,
  *   open: { label: string, run: () => void },
  *   settings?: { label: string, accelerator?: string, run: () => void },
+ *   surface?: { label: string, run: () => void },
  *   quit: { label: string, run: () => void },
  *   computer?: { onAction: (kind: string, botId: string | null) => void, stopAll?: () => string },
  *   bots?: {
@@ -119,7 +120,7 @@ function normalizeBots(input) {
  *   dispose: () => void,
  * }}
  */
-export function createTray({ Tray, Menu, platform, osRelease, image, tooltip, open, settings, quit, computer, bots, log = console }) {
+export function createTray({ Tray, Menu, platform, osRelease, image, tooltip, open, settings, surface, quit, computer, bots, log = console }) {
   const tray = new Tray(image)
   const useSublabel = supportsTraySublabel(platform, osRelease)
   let disposed = false
@@ -210,6 +211,13 @@ export function createTray({ Tray, Menu, platform, osRelease, image, tooltip, op
       }
       if (settings.accelerator) settingsItem.accelerator = settings.accelerator
       appItems.push(settingsItem)
+    }
+    // The way back from the classic DSH web interface, which owns the whole window.
+    if (surface) {
+      appItems.push({
+        label: labelOverrides.surface ?? surface.label,
+        click: () => { surface.run() },
+      })
     }
 
     tray.setContextMenu(Menu.buildFromTemplate([

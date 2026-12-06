@@ -74,7 +74,7 @@ const IPC = {
   closeActive: 'ds-bot:close-active', closeActiveReply: 'ds-bot:close-active-reply',
   reloadActive: 'ds-bot:reload-active', reloadActiveReply: 'ds-bot:reload-active-reply',
   openInAppList: 'ds-bot:open-in-app-list', openInAppOpen: 'ds-bot:open-in-app-open',
-  openClassic: 'ds-bot:open-classic',
+  openClassic: 'ds-bot:open-classic', switchSurface: 'ds-bot:switch-surface',
   startDrag: 'ds-bot:start-drag', copyImage: 'ds-bot:copy-image', saveImage: 'ds-bot:save-image',
   systemLanguage: 'ds-bot:system-language',
   proxyGet: 'ds-bot:proxy-get', proxySet: 'ds-bot:proxy-set',
@@ -308,6 +308,8 @@ const shell = createShell({
   computer: (kind, botId) => { mainWindow?.webContents.send(IPC.computerAction, { kind, botId }) },
   openSession: (sessionId) => { deliverToMain(IPC.openSession, sessionId) },
   openSettings: () => { deliverToMain(IPC.openSettings) },
+  // The tray's way back from the classic DSH web interface, which owns the window.
+  switchSurface: () => { void switchTeamSurface(teamSurface === 'classic' ? 'bot' : 'classic') },
   settingsAccelerator: 'CommandOrControl+,',
   createIcon: trayBotIcon,
   busy: () => copying !== undefined,
@@ -1618,6 +1620,20 @@ function openClassicWindow() {
   win.loadURL(`${origin}/classic/`).then(() => win.show()).catch(() => win.destroy())
 }
 
+// Which surface the team window shows: DS Bot's own frontend, or the classic DSH
+// web interface. The switch replaces the window's page, so the whole window becomes
+// the other surface and back again.
+let teamSurface = 'bot'
+async function switchTeamSurface(next) {
+  if (typeof origin !== 'string' || origin === '') return
+  const win = mainWindow
+  if (win === undefined || win.isDestroyed()) return
+  const url = next === 'classic' ? `${origin}/classic/` : `${origin}/`
+  if (teamSurface === next && win.webContents.getURL().startsWith(url)) return
+  teamSurface = next
+  await win.loadURL(url)
+}
+
 ipcMain.handle(IPC.openInAppList, async (event, target) => {
     assertWindow(event)
     const detected = detectInstalledApps()
@@ -1656,6 +1672,12 @@ ipcMain.handle(IPC.openInAppList, async (event, target) => {
     assertWindow(event)
     openClassicWindow()
     return { ok: true }
+  })
+  ipcMain.handle(IPC.switchSurface, async (event, surface) => {
+    assertWindow(event)
+    const next = surface === 'classic' ? 'classic' : 'bot'
+    await switchTeamSurface(next)
+    return { ok: true, surface: next }
   })
   ipcMain.on(IPC.startDrag, (event, target) => {
     if (!fromWindow(event)) return

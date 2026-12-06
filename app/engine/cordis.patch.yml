@@ -14,6 +14,13 @@
     personaPrefix: >-
       You are a coding agent powered by the {{model}} model.
 
+# DSH Web's own frontend row is off: it claims the webserver's one fallback seat
+# to serve the classic page at the root, and DS Bot's own frontend (engine-index)
+# holds that seat. The classic page is served under /classic/ instead, so the row
+# would only take the seat away from the main interface.
+- id: web-runtime
+  disabled: true
+
 # Full-text session search stays opt-in to keep startup quiet.
 - id: session-query-sqlite
   config:
@@ -37,6 +44,14 @@
       name: '@deepseek-ai/dsh-client-connection'
       config:
         trustedHosts: []
+
+    # The browser module table for the classic interface: its node half scans the
+    # dsh.client plugins, composes window.__DSH_BOOT__, and serves the bundles the
+    # classic frontend loads; its browser half is the module table the classic page
+    # builds before cordis exists. Without it the classic page loads its scripts and
+    # renders nothing.
+    - id: modules
+      name: '@deepseek-ai/dsh-client-modules'
 
     # This package's own plugin (index.js): launch-token exchange and static
     # asset server for DS Bot's built frontend (app/ui/dist).
