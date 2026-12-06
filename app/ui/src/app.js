@@ -25,7 +25,6 @@ import { readAppearance } from '../../../ds-bot/src/shared/appearance.js'
 import { paintMode } from './mode.js'
 import { Chat } from './chat.js'
 import { AgentEmptyHero, ClassicHeader, ClassicSidebar } from './classic-sidebar.js'
-import { ClassicInterfaceButton } from './classic-interface-button.js'
 import { useDshSettingsBridge } from './engine-settings-bridge.js'
 import { ChatErrorBoundary } from './error-boundary.js'
 import { getAppLocale } from './locale.js'
@@ -1018,9 +1017,6 @@ export function App({ initialTeam } = {}) {
               onClick: () => { closeDrawer(); actions.openSettings() },
             }, h(YouAvatar)),
             h(BotReturn, { ...views, wide: true }),
-            // The whole window becomes the classic DSH web interface, where the
-            // plugin panels of the legacy dsh.client plugins live.
-            h(ClassicInterfaceButton, { wide: true, onSwitch: () => { void actions.switchSurface?.('classic') } }),
             h(SidebarFooterActions, { wide: true, className: 'dsb-sidebar-footer-actions' }))))
     : h(TeamSidebar, {
       ...views,

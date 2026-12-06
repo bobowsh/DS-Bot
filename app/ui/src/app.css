@@ -1129,14 +1129,6 @@ body[data-ds-dark-theme] .dsb-dsh-asst .md_markdown{color:color-mix(in srgb,var(
 .dsb-agent-hero-cta svg{width:15px;height:15px}
 .dsb-side-foot .bt-return{flex:1 1 auto;min-width:0;--bt-return-fill:var(--bt-hover);--bt-return-fill-hover:var(--bt-active);color:var(--bt-ink)}
 
-/* The button that turns the whole window into the classic DSH web interface. */
-.dsb-classic-interface{display:inline-flex;align-items:center;justify-content:center;gap:8px;flex:none;min-height:36px;padding:0 12px;border:0;border-radius:999px;background:var(--bt-hover);color:var(--bt-ink);font:inherit;font-size:13px;line-height:18px;cursor:pointer;transition:background-color .12s ease}
-.dsb-classic-interface:hover{background:var(--bt-active)}
-.dsb-classic-interface:active{transform:scale(.96)}
-.dsb-classic-interface:focus-visible{outline:2px solid var(--bt-accent);outline-offset:2px}
-.dsb-classic-interface svg{width:18px;height:18px;flex:none;line-height:0}
-.dsb-classic-interface-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-
 /* Lazy Engine settings pages (Account, Plugins, Presets, Archived). */
 .dsb-engine-page{display:flex;flex-direction:column;gap:14px}
 .dsb-engine-loading,.dsb-engine-empty{padding:18px 4px;font-size:13px;line-height:18px;color:var(--bt-ink-2)}

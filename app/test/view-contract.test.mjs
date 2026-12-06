@@ -33,6 +33,7 @@ const PLUGIN_ACTION_ALLOWLIST = {
   openShortcuts: 'Desktop-only ShortcutsDialog opener; plugin mode registers into DSH’s own shortcut catalog.',
   renderUserText: 'Optional override checked by EarlierUser in cells.js; neither host puts it on actions.',
   revealFolder: 'Desktop-only right-panel file-tree reveal; plugin mode uses DSH’s sidebarRight.',
+  switchSurface: 'Desktop-only whole-window surface switch; the desktop shell owns the window, and plugin mode has no such shell.',
 }
 
 const DSH_SLOT_HOOK_REASONS = {
