@@ -128,6 +128,11 @@ export function fakeContext({ services = {} } = {}) {
         registeredTools.set(tool.name, tool)
         return () => {}
       },
+      // Global registrations, the way the host's ToolsService answers a lookup
+      // without a scope. A Bot-scoped shadow still finds the host's own tool here.
+      get(name) {
+        return registeredTools.get(name)
+      },
       guard(guard) {
         calls.push('tools guard')
         guards.push(guard)

@@ -29,6 +29,7 @@ import { foregroundAddress, ownChatSessions } from './threads.js'
 import { captureMentionRefs, mentionSpans } from '../shared/mentions.js'
 import { stripToolCallTags } from '../shared/assistant-text.js'
 import { inlineToolSchemaRefs, plainToolSchema } from './tool-schema.js'
+import { readTool } from './fs-read-tool.js'
 import { viewCardText } from './parts.js'
 import { checkShownView, showViewDescription, showViewParameters } from 'deep-view/core'
 import { BUILTIN_PACKS, install as installBuiltinPacks } from './builtin-packs.js'
@@ -282,6 +283,11 @@ export function install(rt) {
     return `- "${room.name}" — ${parts.join('; ')}`
   }
   const visibleRooms = self => Object.values(state.rooms).filter(room => rt.isMain(self) || room.members.includes(self))
+  // The Bot's own read shadows the host's UTF-8 one inside the Bot's scope and
+  // serves the encodings the host cannot decode. It delegates to the host first,
+  // so a plain UTF-8 file keeps the host's sandbox, line numbers and binary guard.
+  // Not a team tool: it deliberately takes a host tool's name, so it is scoped.
+  rt.scopeShadows = [readTool(rt)]
   const teamNames = () => Object.values(state.bots).map(bot => bot.name).join(', ')
   const groupNames = self => visibleRooms(self).map(room => `"${room.name}"`).join(', ') || 'none'
   const pickRoom = (ref, self) => {
@@ -2471,7 +2477,7 @@ export function install(rt) {
             if (hiddenScoped.has(name)) disposeScopedTool(held, name)
           }
         }
-        for (const def of [...rt.teamTools, ...(localBot ? (rt.localAgentTools ?? []) : [])]) {
+        for (const def of [...rt.teamTools, ...(rt.scopeShadows ?? []), ...(localBot ? (rt.localAgentTools ?? []) : [])]) {
           if (relayOnly && def.name !== 'group_relay') continue
           if (!relayOnly && hiddenScoped.has(def.name)) continue
           const deniedByPlugin = !relayOnly && scopedDenied.has(def.name)
@@ -2501,7 +2507,7 @@ export function install(rt) {
             rt.warn('ds-bot: team tool %s not added to %s: %s', def.name, id, error)
           }
         }
-        if ([...rt.teamTools, ...(localBot ? (rt.localAgentTools ?? []) : [])].some(def => (!relayOnly || def.name === 'group_relay') && (relayOnly || !hiddenScoped.has(def.name)) && !scopedDenied.has(def.name) && (relayOnly || !connectorDenied(def.name)) && !held.added?.has(def.name) && !held.foreign?.has(def.name))) {
+        if ([...rt.teamTools, ...(rt.scopeShadows ?? []), ...(localBot ? (rt.localAgentTools ?? []) : [])].some(def => (!relayOnly || def.name === 'group_relay') && (relayOnly || !hiddenScoped.has(def.name)) && !scopedDenied.has(def.name) && (relayOnly || !connectorDenied(def.name)) && !held.added?.has(def.name) && !held.foreign?.has(def.name))) {
           retryBotTools(agent, held)
         } else {
           clearTimeout(held.retryTimer)
@@ -2520,7 +2526,7 @@ export function install(rt) {
       const disposers = []
       const failed = []
       const registered = []
-      for (const def of [...rt.teamTools, ...(localBot ? (rt.localAgentTools ?? []) : [])]) {
+      for (const def of [...rt.teamTools, ...(rt.scopeShadows ?? []), ...(localBot ? (rt.localAgentTools ?? []) : [])]) {
         if (relayOnly && def.name !== 'group_relay') continue
         if (!relayOnly && hiddenScoped.has(def.name)) continue
         const deniedByPlugin = !relayOnly && scopedDenied.has(def.name)

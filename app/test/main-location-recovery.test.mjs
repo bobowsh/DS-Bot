@@ -17,14 +17,13 @@ await installHooks()
 
 test('startup uses the defaults but keeps both corrupt location records', { timeout: 10_000 }, async (t) => {
   const file = join(paths.userData, 'locations.json')
-  const defaults = { dataDir: join(paths.root, '.ds-bot'), workspace: join(paths.root, 'DS Bot') }
   const truncated = name => Buffer.from(`{\r\n"dataDir":${JSON.stringify(join(paths.root, name))},\r\n"workspace":${JSON.stringify(join(paths.root, `${name} work`))},\r\n"freeAtStart":`)
   const first = truncated('custom')
   const second = truncated('custom again')
   const timestamp = t.mock.method(Date, 'now', () => 123)
   const warn = t.mock.method(console, 'warn', () => {})
-  const { chooseLocations } = await import('../src/first-run.mjs')
-
+  const { chooseLocations, defaultPlaces } = await import('../src/first-run.mjs')
+  const defaults = defaultPlaces()
   writeFileSync(file, first)
   assert.deepEqual(chooseLocations(), defaults)
   writeFileSync(file, second)

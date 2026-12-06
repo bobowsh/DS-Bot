@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { findTeam, userDshHome } from './import.mjs'
 import { locationsFile, readSavedLocations } from './locations.mjs'
 import { installFolder } from './move-data.mjs'
-import { freeSpace } from './place.mjs'
+import { freeSpace, canWrite } from './place.mjs'
 import { langOf, t } from './start/text.mjs'
 
 // The app's picker and the cards in the team window speak the language of the start page
@@ -55,8 +55,79 @@ export async function pickRoot(from, signal, ui) {
   }
 }
 
-/** The places a first start offers. */
-export const defaultPlaces = () => ({ dataDir: join(homedir(), '.ds-bot'), workspace: join(homedir(), 'DS Bot') })
+/**
+ * The places a packaged Windows install uses: its data and its team workspace sit beside the
+ * program folder, so the uninstaller leaves the data alone and the first run finds them
+ * without asking. An install at <root>\app puts <root>\data and <root>\workspace.
+ *
+ * Nothing is hardcoded: the places follow wherever the program was put. A parent that is a
+ * drive root, or missing, is not fixed either — there is nowhere beside it to put them. A
+ * parent that cannot be written (an install under Program Files, for instance) is not fixed
+ * either, because the data could never be made there.
+ *
+ * @returns {{ dataDir: string, workspace: string } | undefined} the fixed places, or none
+ */
+export function fixedPlaces() {
+  if (!app.isPackaged || process.platform !== 'win32') return undefined
+  const program = programFolder()
+  const root = dirname(program)
+  if (root === program || root === dirname(root)) return undefined
+  if (!canWrite(root)) {
+    console.warn(`LinkHarness: ${root} cannot be written, the data goes to the default place instead`)
+    return undefined
+  }
+  return { dataDir: join(root, 'data'), workspace: join(root, 'workspace') }
+}
+
+/**
+ * The drive the app's folders go on: D when the machine has one, E otherwise, and the
+ * user's own profile folder when neither is there. A drive that already carries another
+ * install's data (a packaged LinkHarness beside it) is skipped: that data belongs to that
+ * install, and an unpackaged run — a development or test run, the only kind without the
+ * fixed places — must never start on it.
+ * @returns {string} the root the default places live under
+ */
+function driveRoot() {
+  for (const drive of ['D:', 'E:']) {
+    if (existsSync(`${drive}\\`) && !existsSync(join(drive, 'LinkHarness', 'data'))) return drive
+  }
+  return homedir()
+}
+
+/**
+ * The places the app starts on when it has not been told otherwise: the program in
+ * D:\LinkBot\app, its data in D:\LinkBot\data and its team's files in D:\LinkBot\workspace.
+ *
+ * The program folder and the data folder are one folder apart on purpose: the uninstaller
+ * leaves the data alone, and the first run finds its places without asking. The drive is
+ * D when the machine has one and E otherwise; the user's own folders under the profile
+ * are not used, so the app's data never ends up on the system drive by accident.
+ *
+ * @returns {{ dataDir: string, workspace: string }} the places to start on
+ */
+export const defaultPlaces = () => {
+  const fixed = fixedPlaces()
+  if (fixed) return fixed
+  const root = driveRoot()
+  return { dataDir: join(root, 'LinkHarness', 'data'), workspace: join(root, 'LinkHarness', 'workspace') }
+}
+
+/**
+ * The folders the places name, made so that the first run finds them there. A folder that
+ * cannot be made is left to the start that writes into it: the app says so when it fails.
+ * @param {string} dataDir - where the data goes
+ * @param {string} [workspace] - where the team's files go
+ */
+function makePlaces(dataDir, workspace) {
+  for (const dir of [dataDir, workspace]) {
+    if (dir === undefined) continue
+    try {
+      mkdirSync(dir, { recursive: true })
+    } catch (error) {
+      console.error(`LinkHarness: the folder ${dir} was not made: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+}
 
 /** The Bot team in a data folder, if it has one. */
 export function teamIn(dataDir) {
@@ -139,7 +210,7 @@ export function saveLocations({ dataDir, workspace }) {
   const temporary = `${file}.tmp`
   writeFileSync(temporary, `${JSON.stringify({ dataDir, workspace, freeAtStart }, null, 2)}\n`)
   try {
-    if (saved === null) console.warn(`DS Bot: ignoring invalid locations.json; backed up to ${backUpCorruptLocations(file)}`)
+    if (saved === null) console.warn(`LinkHarness: ignoring invalid locations.json; backed up to ${backUpCorruptLocations(file)}`)
     renameSync(temporary, file)
   } catch (error) {
     discardPartial(temporary)
@@ -164,9 +235,12 @@ export function chooseLocations() {
   const saved = readSavedLocations(locationsFile(app.getPath('userData')))
   if (saved) return { dataDir: saved.dataDir, workspace: saved.workspace, freeAtStart: roomOf(saved.freeAtStart) }
   const { dataDir, workspace } = defaultPlaces()
+  // The folders the places name are made right away: the data folder is written to
+  // whatever the start does next, and the workspace with it.
+  makePlaces(dataDir, workspace)
   const offer = offerOf(dataDir)
   if (offer !== undefined) {
-    if (saved === null) console.warn('DS Bot: ignoring invalid locations.json; using default locations')
+    if (saved === null) console.warn(`LinkHarness: ignoring invalid locations.json; using default locations`)
     return { dataDir, workspace, offer }
   }
   // There is nothing to copy, so the first run ends with the chosen places.

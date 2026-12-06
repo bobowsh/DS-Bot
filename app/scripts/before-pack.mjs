@@ -5,6 +5,7 @@ import { Arch } from 'electron-builder'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { preparePrimaryRuntime, runtimeTarget } from './prepare-runtime.mjs'
+import { patchForPack } from './fs-writebytes-patch.mjs'
 
 const WHERE = {
   darwin: { x64: 'on an Intel Mac, or under Rosetta with an x64 Node', arm64: 'on a Mac with Apple silicon' },
@@ -41,7 +42,7 @@ export function officeRuntimeRequest(context) {
   }
 }
 
-export async function beforePack(context, prepare = preparePrimaryRuntime, exists = existsSync) {
+export async function beforePack(context, prepare = preparePrimaryRuntime, exists = existsSync, patchFs = patchForPack) {
   const targets = []
   for (const archToNames of context.packager?.packagerOptions?.targets?.values() ?? [])
     for (const arch of archToNames.keys()) targets.push(Arch[arch])
@@ -51,5 +52,8 @@ export async function beforePack(context, prepare = preparePrimaryRuntime, exist
   if (typeof appDir === 'string' && !exists(join(appDir, 'ui', 'dist', 'index.html'))) {
     throw new Error('The built frontend (ui/dist/index.html) is missing. Run `npm run build` before packaging.')
   }
+  // The byte channel the shadow write/edit needs must be in the Host before anything ships.
+  // Patch first: a moved anchor stops the build before the Office runtime is downloaded.
+  if (typeof appDir === 'string') patchFs(appDir)
   await prepare(officeRuntimeRequest(context))
 }
