@@ -682,6 +682,14 @@ export function createTeam() {
     // The full-pane overlays sit above the conversation, so opening one dismisses them.
     // Switching conversations also clears any preview/diff belonging to the previous workspace.
     isAgentSession: id => isAgentSessionId(id),
+    // The whole window becomes the classic DSH web interface, or comes back. The
+    // shell owns the page, so this asks it to load the other surface.
+    switchSurface: async (surface) => {
+      const next = surface === 'classic' ? 'classic' : 'bot'
+      const bridge = globalThis.dsBotApp?.switchSurface
+      if (typeof bridge !== 'function') return
+      await bridge(next)
+    },
     setSurface: async (mode) => {
       const nextMode = mode === 'agent' ? 'agent' : 'bot'
       const prevShown = shown.getSnapshot()
