@@ -8,22 +8,22 @@
 //
 // The captured PNG arrives base64 encoded and is staged into the chat as an
 // image, the same way a pasted image is.
+//
+// How the session ends is the plugin's own client's protocol, kept in
+// ./screenshot-session.js: a session that ends as "cancel" ends the wait at once, and
+// the wait ends on the first state that belongs to the new session. Polling past a
+// cancelled session is what left the button spinning and swallowed the next click.
 
 import { createElement as h, useCallback, useEffect, useRef, useState } from 'react'
-import { call } from '../../../ds-bot/src/client/api.js'
 import { t } from '../../../ds-bot/src/client/i18n.js'
-
-/** How long the capture may take before the button gives up waiting. */
-const CAPTURE_TIMEOUT_MS = 120_000
-/** How often the session state is asked while the overlay is up. */
-const POLL_MS = 400
+import { awaitCapture, REQUEST_TIMEOUT_MS } from './screenshot-session.js'
 
 /**
  * Ask the plugin for the current session state.
  * @returns {Promise<{at: number, result: string, error?: string}>}
  */
 async function readState() {
-  const response = await fetch('/shot/api/state', { cache: 'no-store' })
+  const response = await fetch('/shot/api/state', { cache: 'no-store', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
   if (!response.ok) return { at: 0, result: '' }
   return response.json().catch(() => ({ at: 0, result: '' }))
 }
@@ -38,6 +38,7 @@ async function startCapture(hide) {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ hide }),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
   if (!response.ok) return { error: `screenshot request failed (${response.status})` }
   return response.json().catch(() => ({}))
@@ -48,32 +49,9 @@ async function startCapture(hide) {
  * @returns {Promise<{data?: string, error?: string}>}
  */
 async function readLast() {
-  const response = await fetch('/shot/api/last', { cache: 'no-store' })
+  const response = await fetch('/shot/api/last', { cache: 'no-store', signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
   if (!response.ok) return { error: `screenshot read failed (${response.status})` }
   return response.json().catch(() => ({}))
-}
-
-/**
- * Wait for the capture session to end and stage the picture.
- * @param {number} before - the session marker from before the capture started
- * @param {(data: string) => Promise<void> | void} stage - receives the base64 PNG
- * @returns {Promise<void>}
- */
-async function awaitCapture(before, stage) {
-  const deadline = Date.now() + CAPTURE_TIMEOUT_MS
-  while (Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, POLL_MS))
-    const state = await readState()
-    if (!state?.at || state.at === before) continue
-    if (state.result === 'error') throw new Error(state.error || t('The screenshot failed'))
-    if (state.result !== 'ok') continue
-    const shot = await readLast()
-    if (shot?.error) throw new Error(shot.error)
-    if (!shot?.data) throw new Error(t('The screenshot failed'))
-    await stage(shot.data)
-    return
-  }
-  throw new Error(t('The screenshot timed out'))
 }
 
 /**
@@ -83,6 +61,7 @@ async function awaitCapture(before, stage) {
 export function ScreenshotButton({ onImage }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [note, setNote] = useState('')
   const alive = useRef(true)
   useEffect(() => () => { alive.current = false }, [])
 
@@ -90,11 +69,23 @@ export function ScreenshotButton({ onImage }) {
     if (busy) return
     setBusy(true)
     setError('')
+    setNote('')
     try {
-      const before = (await readState()).at
+      const before = await readState()
       const started = await startCapture(hide)
       if (started?.error) throw new Error(started.error)
-      await awaitCapture(before, onImage)
+      const result = await awaitCapture(before, {
+        fetchState: readState,
+        fetchLast: readLast,
+        stage: onImage,
+        messages: {
+          failed: t('The screenshot failed'),
+          timedOut: t('The screenshot timed out'),
+          noAnswer: t('The screenshot plugin did not answer'),
+        },
+      })
+      // A cancelled overlay is not a failure: it says so and frees the button at once.
+      if (result.outcome === 'cancel' && alive.current) setNote(t('The screenshot was cancelled'))
     } catch (failure) {
       if (alive.current) setError(failure instanceof Error ? failure.message : String(failure))
     } finally {
@@ -111,7 +102,7 @@ export function ScreenshotButton({ onImage }) {
     disabled: busy,
     'data-dsh-shot': '1',
     'aria-label': t('Screenshot'),
-    title: error || t('Screenshot'),
+    title: error || note || t('Screenshot'),
     onClick: (event) => { event.preventDefault(); void capture(false) },
     onContextMenu: (event) => { event.preventDefault(); void capture(true) },
   }, h(ScissorsIcon))

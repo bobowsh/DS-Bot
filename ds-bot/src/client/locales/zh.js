@@ -3483,6 +3483,8 @@ const HOST_ZH = {
   'Classic DSH interface': '经典 DSH 界面',
   'The screenshot failed': '截图失败',
   'The screenshot timed out': '截图超时',
+  'The screenshot was cancelled': '截图已取消',
+  'The screenshot plugin did not answer': '截图插件没有响应',
   'Workspace branch': '工作区分支',
   'Open the classic web interface': '打开经典 Web 界面',
   'Shows plugin panels built for the DSH web interface.': '显示为 DSH Web 界面构建的插件面板。',
