@@ -8,6 +8,8 @@ export const DE = {
   'Shows plugin panels built for the DSH web interface.': 'Shows plugin panels built for the DSH web interface.',
   'The screenshot failed': 'The screenshot failed',
   'The screenshot timed out': 'The screenshot timed out',
+  'The screenshot was cancelled': 'The screenshot was cancelled',
+  'The screenshot plugin did not answer': 'The screenshot plugin did not answer',
   'Screenshot': 'Screenshot',
   'Workspace branch': 'Workspace branch',
   'Could not load earlier messages': 'Frühere Nachrichten konnten nicht geladen werden',
