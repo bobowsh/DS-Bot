@@ -38,11 +38,13 @@ describe('update-prefs', () => {
     assert.equal(normalizeUpdateChannel(' ALPHA '), 'alpha')
     assert.equal(normalizeUpdateChannel('nightly'), null)
 
-    assert.deepEqual(readUpdatePrefs(file, '0.4.6'), { autoUpdate: true, channel: 'stable' })
-    assert.deepEqual(readUpdatePrefs(file, '0.4.7-alpha.1'), { autoUpdate: true, channel: 'alpha' })
+    // This build defaults auto-update off (customized on top of upstream), so an absent
+    // preference reads false even as the channel still defaults from the installed version.
+    assert.deepEqual(readUpdatePrefs(file, '0.4.6'), { autoUpdate: false, channel: 'stable' })
+    assert.deepEqual(readUpdatePrefs(file, '0.4.7-alpha.1'), { autoUpdate: false, channel: 'alpha' })
 
     writeUpdateChannel(file, 'alpha')
-    assert.deepEqual(readUpdatePrefs(file, '0.4.6'), { autoUpdate: true, channel: 'alpha' })
+    assert.deepEqual(readUpdatePrefs(file, '0.4.6'), { autoUpdate: false, channel: 'alpha' })
 
     // Toggling autoUpdate must preserve the saved channel.
     writeAutoUpdate(file, false)
